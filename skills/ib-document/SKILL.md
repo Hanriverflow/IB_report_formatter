@@ -55,4 +55,17 @@ After authoring, perform a distinct review pass against the source. Report separ
 - **Engine/structure review:** strict render and structural audit, including unresolved warnings; numeric checks only assess declared formulas. Report each entry of `unresolved_markers`; a document with any is a draft with unresolved conditions, whatever `ok` says. `abbreviation_reuse` (a long name written again after `(이하 “X”)`) and `office_notation` (office-letter notation with its expected form) are heuristic points to judge, not edits to apply: `name`, `short` and `expected` can be wrong. Change the text only when the entry's `context` and the source show that it is that name, date, time, amount or attachment line and the change keeps every number, date, time, amount and party name; otherwise report the entry. Never rewrite house wording to clear an entry. A legal document may repeat a full name on purpose, so these never block delivery; report each entry of `content_check_errors`. `table_totals` lists a row named in `total_rows` whose amount differs from the sum of the rows above it, with the rows it added; `table_totals_checked: 0` means no totals row was compared. Compare each entry with the source table: correct a figure only when the source shows it was copied wrongly, never change a figure to make a sum agree, and report a source table whose own total differs as a conflict.
 - **Visual review:** `not_performed` unless actual rendered pages were inspected. When performed, record source/output hashes, actual/expected pages and renderer/Word version; inspect every page against that evidence. XML inspection is not page inspection.
 
+### Visual review checklist
+
+Look for these on every page. Fix them in the Markdown and render again into a new output directory; do not edit the DOCX by hand. The engine already puts a page-break separator's break on the next paragraph and keeps a table of seven rows or fewer on one page. To push a block to the next page, put `## ---` before it (or `---` when the frontmatter sets `layout: separator_mode: page-break`).
+
+- **Header row alone at the foot of a page**, with the table body on the next page: push the table, or the heading above it, to the next page.
+- **Blank page before a section:** two page breaks in a row, or a page break just before a table. Keep one break.
+- **Heading alone at the foot of a page:** push the heading to the next page.
+- **Figure on one page and its caption on the next:** push the figure to the next page, or shorten the text above it.
+- **Word broken mid-word inside a table cell:** a long run without spaces wraps at any character. Add commas or spaces at natural breaks in the Markdown cell.
+- **`₩` where a backslash should be:** Korean fonts draw `\` as `₩`. Avoid backslashes in body text; write paths with `/` or describe the location.
+- **Leftover Markdown syntax** such as `**`, `|`, `#`, `[^1]` or backticks: correct the Markdown that did not parse.
+- **List nesting lost**, a sub-bullet shown at the top level: indent sub-bullets by four spaces.
+
 Return actual generated DOCX and editable MD paths, evidence JSON, ledger and questions when used. Distinguish review drafts from documents with unresolved conditions. Do not claim financial/legal validity or visual correctness from engine success. Stay within the requested document task; sending or publishing is a separate action.
