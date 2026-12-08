@@ -845,11 +845,13 @@ class MarkdownParser:
                     )
 
     @staticmethod
-    def _comment_spans(lines: list[str]) -> list[tuple[int, int]]:
+    def comment_spans(lines: list[str]) -> list[tuple[int, int]]:
         """Character spans of the HTML comments the parser omits.
 
         Offsets are in the lines joined by newlines. Fenced and inline code and
-        an escaped `\\<!--` hold none; an unclosed comment runs to the end.
+        an escaped `\\<!--` hold none; an unclosed comment runs to the end. A
+        converted-document cleanup reads lines without these spans, so it reads
+        the text the parser shows (`converted_md_cleaner`).
 
         Args:
             lines: Document lines.
@@ -889,10 +891,10 @@ class MarkdownParser:
     def comment_line_ranges(cls, lines: list[str]) -> list[tuple[int, int]]:
         """Line ranges that an HTML comment the parser omits touches.
 
-        A converted-document cleanup keeps these lines as written and never
-        reads them as headings or cover text (`converted_md_cleaner`), so it
-        agrees with the parser on what a comment hides. Ranges that share a
-        line are joined.
+        A converted-document cleanup keeps these lines in one block, as
+        written, and reads there only the text the parser shows
+        (`converted_md_cleaner`), so it agrees with the parser on what a
+        comment hides. Ranges that share a line are joined.
 
         Args:
             lines: Document lines.
@@ -902,7 +904,7 @@ class MarkdownParser:
         """
         text = "\n".join(lines)
         ranges: list[tuple[int, int]] = []
-        for start, end in cls._comment_spans(lines):
+        for start, end in cls.comment_spans(lines):
             first = text.count("\n", 0, start)
             last = text.count("\n", 0, max(start, end - 1)) + 1
             if ranges and first < ranges[-1][1]:
@@ -917,7 +919,7 @@ class MarkdownParser:
         text = "\n".join(lines)
         pieces: list[str] = []
         last = 0
-        for start, end in cls._comment_spans(lines):
+        for start, end in cls.comment_spans(lines):
             pieces.append(text[last:start])
             pieces.append("\n" * text[start:end].count("\n"))
             last = end

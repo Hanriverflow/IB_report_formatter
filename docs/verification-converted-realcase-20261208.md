@@ -37,14 +37,31 @@ An independent review of the port commit `60a0b3e` ran on 2026-12-08, before the
 | 11. Column roles were read again for every body row | Roles are read once per rendered table (`TableRenderer._column_roles`). |
 | Nit: two banners needed two cleanups | The leading run of banners is removed at once; a second cleanup changes nothing. |
 
+## Feedback on PR #39: chapter headings with a comment (2026-12-09)
+
+Feedback on the pull request found that a term sheet whose only chapter heading carries a trailing comment, `## Key Terms <!-- converter note -->`, no longer converted after `md-format --converted-term-sheet`: the cleanup found no chapter, moved no cover line, and `md-to-word` rejected the document (`term-sheet title must be an explicit non-empty string`). `origin/main` converted it. The cause was the rule of finding 5 above, already in the port commit `60a0b3e`: every block a comment touched was kept unread, so the text the parser shows on the same line was never read either.
+
+Rule now: a block a comment touches is read as the parser shows it, without its comments (`MarkdownParser.comment_spans`; the cleanup keeps the hidden columns of each line in `_Block.hidden`). Its first shown line decides a chapter; the cover and numbered-line rules read a comment block only when it starts at column 0 and shows one line. A promoted numbered line keeps its comment after the new marker, a moved or removed cover line leaves its comments in place (reported), and hidden text is never read or moved. A numbered line with a comment inside its text is kept and reported. A line a comment opens on that shows other text continues the paragraph before it, and a comment block whose last line shows text takes the lines after it, as the parser reads one paragraph (`Strictly Confidential` followed by `<!-- note --> more` was taken as the confidentiality label while the parser shows one paragraph).
+
+Each input below has frontmatter with `prepared_by` and `disclaimer`, the cover `# 가상 발행 조건` and a table after the chapter line; it was cleaned and then converted with `md-to-word`.
+
+| Chapter or cover line | `origin/main` | `60a0b3e`, `f730c07` | Now |
+|---|---|---|---|
+| A. `## Key Terms <!-- note -->` | converts | rejected: no chapter, no title | converts; heading and comment as written |
+| C. `## Key Terms <!-- note` and `more -->` on the next line | converts | rejected | converts |
+| E. `<!-- note --> ## Key Terms` | rejected: no chapter found | rejected | converts |
+| F. `1. 개요 <!-- note -->` before the table | `## 1. 개요 <!-- note -->`; converts | rejected: no chapter found | `## 1. 개요 <!-- note -->`; converts |
+| B. `# 가상 발행 조건 <!-- note -->` as the cover title, `## 1. 개요` after | title `가상 발행 조건 <!-- note -->`, shown on the cover | rejected: comment block kept, no title | title `가상 발행 조건`; `<!-- note -->` stays in the body, reported |
+| D. a comment-only line before `## Key Terms` | converts | converts | converts |
+
 ## Tests
 
 - `tests/test_financial_date_headers.py` (9): the date column and an amount column side by side, every label with case and spacing, labels that only contain a date word, spec roles, a general profile, a group label over two amount columns with a row-spanning date header, the term-sheet path; roles read once per table; an explicit `date` role measured on its written text (narrower than the formatted measure a `text` role keeps).
 - `tests/test_inline_script_html.py` (47): pairs with emphasis inside and around, both parsers; unclosed, unpaired, mismatched, attribute, spaced, nested (also with spaced or attributed inner tags), empty and escaped tags and a pair around a footnote mark stay text, with their visible text; code, link destinations and math; text without a pair produces no token; native output in a heading, paragraph, list and pipe cell; a raised `9` or `²` beside a real `[^9]`; a scripted schedule amount; escaped tags in numbered headings (plain, with a term, with `@tbl-a`) and an ATX heading; a literal term value in a caption and a note; the IB cover title and subtitle, a general opening title, a frontmatter title and the TOC preview.
 - `tests/test_ib_renderer.py` (+6): the stand-in description in several spellings, a descriptive one, a numbered figure.
-- `tests/test_converted_preamble.py` (34): from the draft, banner and outline, heading date, plain cover, image chapter, eight inputs that must stay, an outline with an unmatched item, a heading hidden in a comment, three comment layouts in the cover, and the rendered term sheet; for the review, the parser's comment ranges, comments opened in a pipe row and on an indented line, `<!--` in inline code, date headings that are chapters, outline items against the engine's heading text, a title with a closing `#`, numbered cover lines, image promotion, and a banner run cleaned twice.
+- `tests/test_converted_preamble.py` (47): from the draft, banner and outline, heading date, plain cover, image chapter, eight inputs that must stay, an outline with an unmatched item, a heading hidden in a comment, three comment layouts in the cover, and the rendered term sheet; for the review, the parser's comment ranges, comments opened in a pipe row and on an indented line, `<!--` in inline code, date headings that are chapters, outline items against the engine's heading text, a title with a closing `#`, numbered cover lines, image promotion, and a banner run cleaned twice; for the PR feedback, A, C, E and F cleaned and converted in strict mode (title on the cover, the chapter as `Heading 2`, no comment text in the document, a second cleanup changes nothing), a bold numbered line with a comment, B cleaned and converted, a removed cover image and confidentiality line that leave their comments, hidden text that never reaches the frontmatter, a comment inside a numbered line, a paragraph that runs on through a comment, and the cleanup's shown text against the parser's.
 
-All new tests fail on `origin/main` (`789c772`) for the behaviour they pin (checked before porting: 27 of 44 draft tests failed there). Of the 36 tests added for the review, 33 fail on the port commit `60a0b3e`; the other three pin behaviour it already had (an ATX heading's escaped tag, the visible text of a pair around a footnote mark, the width of an explicit `date` column).
+All new tests fail on `origin/main` (`789c772`) for the behaviour they pin (checked before porting: 27 of 44 draft tests failed there). Of the 36 tests added for the review, 33 fail on the port commit `60a0b3e`; the other three pin behaviour it already had (an ATX heading's escaped tag, the visible text of a pair around a footnote mark, the width of an explicit `date` column). Of the 13 tests added for the PR feedback, 12 fail on `f730c07`; the other pins a paragraph that starts with a comment, which it already kept.
 
 ## Real documents
 
@@ -59,17 +76,18 @@ The four converted documents from the 2026-10-01 review were rendered with `orig
 
 After removing the tags and the year commas from the `origin/main` text (2 periods such as `2,024.06` and 25 years such as `2,023`), every paragraph is identical to the branch's. Rendering errors are identical in both: images the converter referenced but did not export (`Image could not be rendered`). The converted-term-sheet cleanup on the same files now removes the banner in all four, removes the outline in two, and finds the date, disclaimer, title or subtitle and one image chapter it missed before; each change is listed in its report.
 
-After the review fixes the four documents were rendered and cleaned again (2026-12-09): every paragraph, run, rendering error and cleanup report line is the same as with the port commit, apart from the rendering date on the cover.
+After the review fixes the four documents were rendered and cleaned again (2026-12-09): every paragraph, run, rendering error and cleanup report line is the same as with the port commit, apart from the rendering date on the cover. None of the four holds an HTML comment; after the comment fix every paragraph, run, rendering error, cleaned text and cleanup report line is again the same.
 
 ## Checks
 
 - `uv run ruff check .`, `uv run ruff format --check .`, `uv run mypy .`: clean.
-- `uv run pytest tests/`: 4,678 passed, 6 skipped, 1 expected failure (the recorded emphasis gap in code blocks), on Windows with Python 3.12, after the review fixes.
+- `uv run pytest tests/`: 4,678 passed, 6 skipped, 1 expected failure (the recorded emphasis gap in code blocks), on Windows with Python 3.12, after the review fixes; 4,691 passed, 6 skipped, 1 expected failure after the comment fix.
 - `tests/test_sample_snapshots.py`: all 431 snapshots unchanged, so no sample page changes and the Word page check is not needed; the `word-schema` CI job renders the same samples.
-- Independent review: one, of `60a0b3e` (see Review of the port and fixes); none after the fixes.
+- Independent review: one, of `60a0b3e` (see Review of the port and fixes); none after the fixes. Feedback on PR #39 found one more defect, fixed as recorded above; no review was run after that fix.
 
 ## Known limits
 
 - The static TOC preview formats a heading's script runs, but other inline Markdown in a heading (emphasis) still shows as written there until Word updates the TOC field, as before. The heading itself and the updated TOC are correct.
 - A pair split by a link, a footnote mark or a colour span (`<sup>a[^1]</sup>`) stays text.
+- The converted-term-sheet cleanup reads a comment block only when it starts at column 0 and shows one line (for a chapter, its first shown line). A comment that leaves several lines of text, or a comment block that is a list, quote, table or indented, keeps its lines as written and is reported, even where the parser would show a title or a date there. A heading the parser shows after more than one line of other text in the same block (`text <!-- a` / `--> ## Title`) is not a chapter for the cleanup.
 - A date header is read only in financial tables; a general-profile table never formats `2024.06` in the first place.

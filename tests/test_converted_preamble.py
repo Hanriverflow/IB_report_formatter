@@ -5,6 +5,7 @@ from io import BytesIO
 import pytest
 import yaml
 from docx import Document
+from docx.document import Document as DocxDocument
 
 from converted_md_cleaner import clean_converted_term_sheet
 from document_profiles import RenderOptions
@@ -275,3 +276,145 @@ def test_a_run_of_converter_banners_is_one_preamble_and_cleanup_is_idempotent() 
         "line 3: removed external converter metadata banner",
     ]
     assert clean_converted_term_sheet(once)[0] == once
+
+
+# ── Lines an HTML comment touches (2026-12-09) ─────────────────────────────
+# The 60a0b3e port kept every comment-touched block unread, so a chapter
+# heading with a trailing comment ended no cover and the DOCX had no title.
+
+FRONT = "---\nprepared_by: 가상 기관\ndisclaimer: 시험용 가상 예시입니다.\n---\n\n"
+AMOUNTS = "| 구분 | 내용 |\n|---|---|\n| 금액 | 100억원 |\n"
+
+
+def clean_and_render(source: str) -> tuple[str, list[str], DocxDocument]:
+    """Clean, then convert strictly as `md-to-word --strict` does; reopen the DOCX."""
+    cleaned, report = clean_converted_term_sheet(source)
+    model = MarkdownParser().parse(cleaned)
+    doc = IBDocumentRenderer(options=RenderOptions(strict=True)).render(model)
+    buffer = BytesIO()
+    doc.save(buffer)
+    return cleaned, report.lines(), Document(BytesIO(buffer.getvalue()))
+
+
+@pytest.mark.parametrize(
+    ("chapter", "heading"),
+    [
+        ("## Key Terms <!-- 변환기 메모 -->", "Key Terms"),  # reviewer's case (A)
+        ("## Key Terms <!-- 변환기 메모\n이어지는 메모 -->", "Key Terms"),  # runs on (C)
+        ("<!-- 변환기 메모 --> ## Key Terms", "Key Terms"),  # before the marker (E)
+        ("1. 개요 <!-- 변환기 메모 -->", "1. 개요"),  # numbered line before a table (F)
+    ],
+)
+def test_a_chapter_line_with_a_comment_ends_the_cover_and_converts(
+    chapter: str, heading: str
+) -> None:
+    source = f"{FRONT}# 가상 발행 조건\n\n{chapter}\n\n{AMOUNTS}"
+    cleaned, notes, doc = clean_and_render(source)
+    assert "title: 가상 발행 조건" in cleaned
+    comment = chapter[chapter.index("<!--") : chapter.index("-->") + 3]
+    assert comment in cleaned  # kept where it was
+    shown = [(p.text, getattr(p.style, "name", None)) for p in doc.paragraphs]
+    assert ("가상 발행 조건", "Title") in shown
+    assert (heading, "Heading 2") in shown
+    assert not any("메모" in text or "<!--" in text for text, _ in shown)
+    assert not any("no chapter heading found" in note for note in notes)
+    assert clean_converted_term_sheet(cleaned)[0] == cleaned
+
+
+def test_a_numbered_chapter_keeps_its_comment_after_the_heading_marker() -> None:
+    cleaned, notes, _ = clean_and_render(
+        f"{FRONT}# 가상 발행 조건\n\n**1. 개요** <!-- 변환기 메모 -->\n\n본문\n"
+    )
+    assert "\n## 1. 개요 <!-- 변환기 메모 -->\n" in cleaned
+    assert any(
+        'heading "**1. 개요** <!-- 변환기 메모 -->" -> "## 1. 개요 <!-- 변환기 메모 -->"' in note
+        for note in notes
+    )
+
+
+def test_a_cover_title_moves_without_its_comment_which_stays_in_place() -> None:
+    source = f"{FRONT}# 가상 발행 조건 <!-- 변환기 메모 -->\n\n## 1. 개요\n\n{AMOUNTS}"
+    cleaned, notes, doc = clean_and_render(source)
+    front = yaml.safe_load(cleaned.split("---\n", 2)[1])
+    assert front["title"] == "가상 발행 조건"
+    assert "\n<!-- 변환기 메모 -->\n\n## 1. 개요\n" in cleaned
+    assert "line 6: kept the HTML comment of that line: " + '"<!-- 변환기 메모 -->"' in notes
+    shown = [p.text for p in doc.paragraphs]
+    assert "가상 발행 조건" in shown and not any("<!--" in text for text in shown)
+    assert clean_converted_term_sheet(cleaned)[0] == cleaned
+
+
+def test_removed_cover_lines_leave_their_comments_in_place() -> None:
+    source = (
+        "Strictly Confidential <!-- 표지 메모 -->\n\n# 가상 발행 조건\n\n"
+        "![image](logo.png) <!-- 로고 -->\n\nStrictly Confidential\n\n## 1. 개요\n"
+    )
+    front, body, notes = split_result(source)
+    assert front["confidential_label"] == "Strictly Confidential"
+    assert body == "\n<!-- 표지 메모 -->\n\n<!-- 로고 -->\n\n## 1. 개요\n"
+    assert [note for note in notes if note.startswith("line 5:")] == [
+        'line 5: removed cover image "logo.png": set it as the house style.logo if it is the logo',
+        'line 5: kept the HTML comment of that line: "<!-- 로고 -->"',
+    ]
+    assert 'line 1: kept the HTML comment of that line: "<!-- 표지 메모 -->"' in notes
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "# 가상 <!-- 숨은 제목 --> 발행 조건",
+        "<!-- 숨은 제목 -->**가상 발행 조건**",
+    ],
+)
+def test_hidden_text_never_reaches_the_frontmatter(line: str) -> None:
+    front, body, _ = split_result(f"{line}\n\n## 1. 개요\n")
+    assert "숨은 제목" not in str(front) and "<!-- 숨은 제목 -->" in body
+    assert front["title"].split() == ["가상", "발행", "조건"]
+
+
+def test_a_comment_inside_a_numbered_line_keeps_the_line_and_is_reported() -> None:
+    line = "1. 개<!-- 숨은 메모 -->요"
+    _, body, notes = split_result(f"## 본문\n\n{line}\n\n{AMOUNTS}")
+    assert f"\n{line}\n" in body and "## 1. 개" not in body
+    assert any("an HTML comment lies inside its text" in note for note in notes)
+
+
+@pytest.mark.parametrize(
+    ("lines", "shown"),
+    [
+        ("Strictly Confidential\n<!-- 메모 --> 추가 문장", "Strictly Confidential 추가 문장"),
+        ("<!-- 메모 --> Strictly Confidential\n추가 문장", "Strictly Confidential 추가 문장"),
+    ],
+)
+def test_a_paragraph_runs_on_through_a_comment_as_the_parser_reads_it(
+    lines: str, shown: str
+) -> None:
+    model = MarkdownParser(profile="plain").parse(f"# T\n\n{lines}\n")
+    assert [getattr(element.content, "text", None) for element in model.elements[1:]] == [shown]
+    front, body, notes = split_result(f"{lines}\n\n## 1. 개요\n")
+    assert "confidential_label" not in front
+    assert lines in body
+    assert any("kept a HTML comment block before the first chapter" in note for note in notes)
+
+
+def test_the_cleanup_reads_the_text_the_parser_shows() -> None:
+    from converted_md_cleaner import _split_blocks
+
+    lines = [
+        "# 표지 <!-- 메모 -->",
+        "",
+        "본문 <!-- 여러 줄",
+        "# 숨은 제목",
+        "--> 이어짐",
+        "다음 줄",
+        "<!-- 한 줄 -->",
+        "`<!--` 코드",
+        "",
+    ]
+    blocks, trailing = _split_blocks(lines)
+    shown = [""] * len(lines)
+    for block in blocks:
+        shown[block.start : block.start + len(block.lines)] = block.shown
+    assert shown == MarkdownParser._strip_comments(lines)
+    assert [block.kind for block in blocks] == ["comment", "comment", "comment", "text"]
+    assert trailing == [""]
