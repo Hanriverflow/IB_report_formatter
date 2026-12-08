@@ -28,6 +28,7 @@ Alt-text warnings (roadmap E9, alt text only; no colour-contrast check): verific
 A footnote referenced more than once (Word could not open the document): verification `docs/verification-footnote-rereference-20261114.md`.
 IB/consulting chart style (roadmap E10): verification `docs/verification-charts-20261114.md`.
 Converted-document fixes (financial date headers, inline `<sup>`/`<sub>`, stand-in `image` captions, converter banner and covers in `--converted-term-sheet`): verification `docs/verification-converted-realcase-20261208.md`.
+Review of the hangeul-gosu HWPX project (candidate content checks H1–H9 and owner decisions HD1–HD5; not active requirements until approved): `docs/hangeul-gosu-review-20261208.md`.
 
 ## Quick reference
 
