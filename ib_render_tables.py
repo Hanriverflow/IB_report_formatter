@@ -97,12 +97,23 @@ class TableRenderer:
         # Profile-only layout; merge emission itself is shared by every profile.
         self.term_sheet = term_sheet
         self.house_style = house_style or TermSheetStyle()
+        # The table being rendered and its column roles (`_column_roles`).
+        self._roles: tuple[Table, list[str | None]] | None = None
 
     def render(self, table: Table):
         """Render a table"""
         # The same rule decides whether the table's caption gets a number.
         if not table_is_drawn(table):
             return
+        # Roles are read once per table; sizing, alignment and rows share them.
+        self._roles = None
+        try:
+            self._render_table(table)
+        finally:
+            self._roles = None
+
+    def _render_table(self, table: Table) -> None:
+        """Render a drawn table (see `render`)."""
 
         row_count = len(table.rows)
         col_count = table.col_count
@@ -152,6 +163,7 @@ class TableRenderer:
             self._render_header_row(word_rows[h_idx], table.rows[h_idx], col_count, covered, h_idx)
 
         # Render data rows based on table type
+        roles = self._column_roles(table)
         for r_idx, row in enumerate(table.rows[header_rows:], header_rows):
             self._render_data_row(
                 word_rows[r_idx],
@@ -160,7 +172,7 @@ class TableRenderer:
                 col_count,
                 table.table_type,
                 column_kinds,
-                self._column_roles(table),
+                roles,
                 table.alignments,
                 covered,
                 header_rows,
@@ -870,6 +882,18 @@ class TableRenderer:
 
     def _column_roles(self, table: Table) -> list[str | None]:
         """Each column's role: the spec's roles, else a date role read from its header.
+
+        Read once for the table being rendered and reused (`render`), so the
+        header scan does not grow with the number of body rows.
+        """
+        if self._roles is not None and self._roles[0] is table:
+            return list(self._roles[1])
+        roles = self._read_column_roles(table)
+        self._roles = (table, roles)
+        return list(roles)
+
+    def _read_column_roles(self, table: Table) -> list[str | None]:
+        """Read each column's role (see `_column_roles`).
 
         Spec roles always win; they cover every column. Without them, a column
         of a financial table has the `date` role when its lowest header cell

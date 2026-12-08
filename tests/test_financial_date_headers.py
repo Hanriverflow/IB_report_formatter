@@ -6,11 +6,14 @@ Found on a converted investment memorandum: `2024.06` under `년도` printed as
 
 from io import BytesIO
 
+import pytest
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml.ns import qn
 
 from document_model import ElementType, TableType
 from document_profiles import RenderOptions
+from ib_render_tables import TableRenderer
 from ib_renderer import IBDocumentRenderer
 from md_parser import MarkdownParser
 
@@ -147,3 +150,49 @@ tables:
     table = next(table for table in document.tables if len(table.rows) == 2)
     cells = table.rows[1].cells
     assert [cells[1].text, cells[2].text] == ["2024.06", "1,200"]
+
+
+def test_column_roles_are_read_once_per_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Role inference does not grow with body rows (`header_rows: 2`, many rows)."""
+    calls: list[int] = []
+    original = TableRenderer._read_column_roles
+
+    def counting(self, table):
+        calls.append(id(table))
+        return original(self, table)
+
+    monkeypatch.setattr(TableRenderer, "_read_column_roles", counting)
+    rows = "".join(f"| Row {index} | {index * 100} |\n" for index in range(40))
+    source = (
+        "---\ntables:\n  - type: financial\n    header_rows: 2\n---\n\n"
+        "| Label | Amount |\n|---|---|\n|  |  |\n" + rows
+    )
+    _render(source, "ib-memo", include_cover=False, include_toc=False, include_disclaimer=False)
+    assert len(calls) == len(set(calls)) == 1
+
+
+def _grid_widths(document) -> list[int]:
+    grid = document.tables[0]._tbl.tblGrid
+    return [int(column.get(qn("w:w"))) for column in grid.iterchildren(qn("w:gridCol"))]
+
+
+def test_an_explicit_date_role_is_measured_on_its_written_text() -> None:
+    """`20241231000000` is shown as written, so it is not measured as `20,241,231,000,000`.
+
+    Text and code roles keep the earlier formatted measure (existing widths).
+    """
+    template = """---
+tables:
+  - type: financial
+    columns: [text, {role}, money]
+---
+| Label | Period | Principal |
+|---|---|---|
+| First | 20241231000000 | 1000 |
+"""
+    _, as_date = _render(template.format(role="date"), "ib-memo")
+    _, as_text = _render(template.format(role="text"), "ib-memo")
+    for document in (as_date, as_text):
+        shown = [cell.text for cell in document.tables[0].rows[1].cells]
+        assert shown == ["First", "20241231000000", "1,000"]
+    assert _grid_widths(as_date)[1] < _grid_widths(as_text)[1]

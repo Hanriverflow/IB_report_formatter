@@ -17,10 +17,16 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
-from document_model import MarkedBlockquote, MarkedHeading, TextRun
+from document_model import (
+    CrossReference,
+    MarkedBlockquote,
+    MarkedHeading,
+    TagMarkedHeading,
+    TextRun,
+)
 from ib_render_document_style import TableStyler
 from ib_render_fonts import FontStyler
-from ib_render_text import TextRenderer, reference_preview_text
+from ib_render_text import TextRenderer, reference_preview_text, resolve_cross_reference
 from md_parser import (
     Blockquote,
     DocumentModel,
@@ -30,7 +36,7 @@ from md_parser import (
     Paragraph,
     TextParser,
 )
-from office_layout import NativeNumbering
+from office_layout import NativeNumbering, script_pieces, strip_pieces, write_script_pieces
 from ooxml_order import insert_ordered
 from render_styles import STYLE
 
@@ -86,7 +92,7 @@ class TOCRenderer:
 
     def _render_preview_entries(self, model: DocumentModel):
         """Render a static preview TOC so the document is useful before field update."""
-        entries = []
+        entries: list[tuple[int, str, list[TextRun] | None]] = []
         for element in model.elements:
             if element.element_type not in {
                 ElementType.HEADING_1,
@@ -100,19 +106,35 @@ class TOCRenderer:
                 continue
 
             level = max(1, min(element.content.level, 4))
+            runs = HeadingRenderer.source_runs(element.content)
+            pieces = script_pieces(runs)
+            if pieces is not None:
+                # A heading with an HTML script pair previews the text it renders,
+                # raised or lowered, its references as their cached numbers.
+                pieces = strip_pieces(
+                    [
+                        replace(run, text=number.text)
+                        if isinstance(run, CrossReference)
+                        and (number := resolve_cross_reference(run, False)) is not None
+                        else run
+                        for run in runs
+                    ]
+                )
+                text = "".join(piece.text for piece in pieces)
+                if text:
+                    entries.append((level, text, pieces))
+                continue
             # A heading whose references resolve shows them as their cached
             # numbers in its text as written; nothing else changes.
-            preview = reference_preview_text(
-                element.content.text, HeadingRenderer.source_runs(element.content)
-            )
+            preview = reference_preview_text(element.content.text, runs)
             text = preview.strip() if preview is not None else element.content.text.strip()
             if text:
-                entries.append((level, text))
+                entries.append((level, text, None))
 
         if not entries:
             return
 
-        for level, text in entries:
+        for level, text, pieces in entries:
             paragraph = self.doc.add_paragraph()
             paragraph.style = STYLE.STYLE_IB_BODY
             paragraph.paragraph_format.left_indent = Inches(0.2 * (level - 1))
@@ -129,6 +151,8 @@ class TOCRenderer:
                 bold=level == 1,
                 color=STYLE.DARK_GRAY if level <= 2 else STYLE.MEDIUM_GRAY,
             )
+            if pieces:
+                write_script_pieces(run, pieces)
 
 
 class HeadingRenderer:
@@ -157,13 +181,18 @@ class HeadingRenderer:
         if heading.runs:
             return heading.runs
         source = heading.text
+        escaped_ats = heading.escaped_ats if isinstance(heading, MarkedHeading) else ()
+        if isinstance(heading, TagMarkedHeading):
+            # A script tag escaped in the Markdown is escaped again, so it stays text.
+            source, escaped_ats = TextParser.restore_escaped_tags(
+                source, heading.escaped_tags, escaped_ats
+            )
         # Drop bold markers outside code spans and escapes, then parse once:
         # unescaping before the parse turned escaped punctuation into syntax.
         clean_text = cls._BOLD_MARKER_RE.sub(
             lambda match: "" if match.group(0) == "**" else match.group(0), source
         )
         # References are judged like body text, on the source with its markers.
-        escaped_ats = heading.escaped_ats if isinstance(heading, MarkedHeading) else ()
         return TextParser.parse_judged_runs(clean_text.strip(), source, escaped_ats)
 
     def render(self, heading: Heading):

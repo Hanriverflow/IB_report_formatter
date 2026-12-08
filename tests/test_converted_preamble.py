@@ -142,3 +142,136 @@ def test_headings_and_table_headers_have_no_list_bullets_but_body_markers_remain
     body_texts = [p.text for p in reopened.tables[0].cell(1, 1).paragraphs]
     assert body_texts == ["• 가상 회사의 발행 조건", "- 추가 설명"]
     assert not any("문서 구조" in p.text for p in reopened.paragraphs)
+
+
+# ── Review fixes (2026-12-08) ───────────────────────────────────────────────
+
+
+def test_comment_line_ranges_follow_the_parser() -> None:
+    lines = [
+        "| H |",
+        "|---|",
+        "| A | <!--",
+        "# Hidden",
+        "-->",
+        "",
+        "# Cover",
+        "`<!--` code",
+        "    <!-- x",
+        "# Also",
+        "-->",
+        "\\<!-- escaped",
+        "```",
+        "<!-- fenced",
+        "```",
+    ]
+    assert MarkdownParser.comment_line_ranges(lines) == [(2, 5), (8, 11)]
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "| H |\n|---|\n| A | <!--\n# 가려진 제목\n-->",  # opened in a pipe row
+        "    <!-- 들여 쓴 주석\n# 가려진 제목\n-->",  # opened on an indented line
+    ],
+)
+def test_a_comment_opened_inside_another_block_keeps_every_line_it_hides(hidden: str) -> None:
+    source = f"{hidden}\n\n# 실제 제목\n\n## 1. 개요\n"
+    assert "가려진 제목" not in str(MarkdownParser(profile="plain").parse(source).elements)
+    front, body, notes = split_result(source)
+    assert front["title"] == "실제 제목"
+    assert hidden in body
+    assert "가려진 제목" not in str(front)
+    last = hidden.count("\n") + 1
+    assert any(note.startswith(f"lines 1-{last}: kept a HTML comment block") for note in notes)
+    assert (
+        clean_converted_term_sheet(clean_converted_term_sheet(source)[0])[0]
+        == (clean_converted_term_sheet(source)[0])
+    )
+
+
+def test_comment_like_text_in_inline_code_is_not_a_comment() -> None:
+    source = "# 실제 제목\n\n설명 `<!--` 표기\n\n## 1. 개요\n\n본문\n"
+    front, body, _ = split_result(source)
+    assert front["title"] == "실제 제목"
+    assert "설명 `<!--` 표기\n\n## 1. 개요\n\n본문" in body
+
+    outline = "[포맷: DOCX | 작성자: 팀]\n문서 구조:\n- 1. 개요\n\n## 1. 개요\n\n`<!--` 기호\n"
+    _, body, notes = split_result(outline)
+    assert "문서 구조" not in body
+    assert any("removed verified converter outline" in note for note in notes)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "# 가상 표지\n\n## 2027-03-15\n\n![현장 지도](map.png)\n\n## 결정 사항\n",
+        "# Term Sheet\n\n가상 부제\n\n## 2027-03-15\n\n![현장 지도](map.png)\n\n## 결정 사항\n",
+    ],
+)
+def test_a_date_heading_is_a_chapter_unless_a_term_sheet_line_is_right_before_it(
+    source: str,
+) -> None:
+    front, body, notes = split_result(source)
+    assert "date" not in front
+    assert "## 2027-03-15\n\n![현장 지도](map.png)" in body
+    assert not any("map.png" in note for note in notes)
+
+
+@pytest.mark.parametrize(
+    ("item", "heading", "removed"),
+    [
+        ("Loan", "## Loan#", False),
+        ("Loan#", "## Loan#", True),
+        ("Loan", "## Loan ##", False),
+        ("Loan ##", "## Loan ##", True),
+    ],
+)
+def test_an_outline_item_must_be_the_heading_text_the_engine_shows(
+    item: str, heading: str, removed: bool
+) -> None:
+    shown = MarkdownParser.H2_PATTERN.match(heading)
+    assert shown is not None and (shown.group(1).strip() == item) is removed
+    source = f"[포맷: DOCX | 작성자: Team]\n문서 구조:\n- {item}\n\n{heading}\n"
+    _, body, notes = split_result(source)
+    assert ("문서 구조" not in body) is removed
+    assert heading in body
+    if not removed:
+        assert any("kept converter outline" in note for note in notes)
+
+
+def test_a_moved_title_is_the_heading_text_the_engine_shows() -> None:
+    front, _, _ = split_result("# 가상 제목 #\n\n## 1. 개요\n")
+    assert front["title"] == "가상 제목 #"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["1. Action item", "1. Strictly Confidential"],
+)
+def test_a_numbered_cover_line_is_never_moved_and_is_reported_once(line: str) -> None:
+    source = f"{line}\n\nTerm Sheet\n\n2027-03-15\n\n## Decisions\n"
+    front, body, notes = split_result(source)
+    assert "title" not in front and "confidential_label" not in front
+    assert line in body
+    assert len([note for note in notes if note.startswith("line 1:")]) == 1
+
+
+@pytest.mark.parametrize("images", ["![A](a.png) ![B](b.png)", "![A]()", "![A](<>)"])
+def test_a_numbered_line_is_a_chapter_only_before_one_image_with_a_destination(
+    images: str,
+) -> None:
+    _, body, notes = split_result(f"## 본문\n\n1. 항목\n\n{images}\n")
+    assert "## 1. 항목" not in body and "\n1. 항목\n" in body
+    assert any('kept numbered line "1. 항목"' in note for note in notes)
+
+
+def test_a_run_of_converter_banners_is_one_preamble_and_cleanup_is_idempotent() -> None:
+    source = "[포맷: DOCX | 작성자: A]\n\n[포맷: HWP | 작성자: B]\n\n## 1. 개요\n"
+    once, report = clean_converted_term_sheet(source)
+    assert "포맷:" not in once
+    assert [note for note in report.lines() if "banner" in note] == [
+        "line 1: removed external converter metadata banner",
+        "line 3: removed external converter metadata banner",
+    ]
+    assert clean_converted_term_sheet(once)[0] == once

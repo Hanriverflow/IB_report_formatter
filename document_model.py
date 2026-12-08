@@ -133,6 +133,19 @@ class CrossReference(TextRun):
     joined_after: bool = False
 
 
+@dataclass
+class ScriptRun(TextRun):
+    """Text that an inline HTML `<sup>`/`<sub>` pair raises or lowers.
+
+    Made only by `TextParser._expand_html_scripts`; documents without such a
+    pair keep plain `TextRun`s and their model snapshots. It renders like any
+    superscript or subscript run, but it is never read as an IB legacy
+    footnote marker (`x<sup>9</sup>` is an exponent), and a table `schedule`
+    check reads its cell with the tags as written, so `10<sup>2</sup>` is
+    never the amount 102.
+    """
+
+
 def reference_groups(runs: Sequence[TextRun]) -> list[range]:
     """Index ranges of `runs` that were one run before references were cut out.
 
@@ -390,6 +403,20 @@ class MarkedHeading(Heading):
     """
 
     escaped_ats: tuple[int, ...] = ()
+
+
+@dataclass
+class TagMarkedHeading(MarkedHeading):
+    """A heading unescaped at parse time whose text holds an escaped script tag.
+
+    `escaped_tags` are the offsets in `text` of each `<` that begins a
+    `<sup>`/`<sub>` tag and was escaped in the Markdown
+    (`TextParser.escaped_script_tags`). Renderers escape them again before
+    they parse the text (`TextParser.restore_escaped_tags`), so `\\<sup>2</sup>`
+    stays text, as it does in every other heading.
+    """
+
+    escaped_tags: tuple[int, ...] = ()
 
 
 @dataclass

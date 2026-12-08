@@ -111,6 +111,8 @@ from document_model import (
     Figure,
     MarkedBlockquote,
     MarkedHeading,
+    ScriptRun,
+    TagMarkedHeading,
     figure_id_problem,
     fold_chart_reading,
     numbered_items,
@@ -631,6 +633,8 @@ class MarkdownParser:
                         replace(run)
                         for run in self._title_runs.get(id(first_heading), first_heading.runs)
                     ]
+                else:
+                    self._keep_title_scripts(first_heading, metadata)
         with document_validation(errors=(ValueError, TypeError)):
             apply_table_specs(model)
         # Span markers are classified on raw cell source, before term text changes.
@@ -661,7 +665,41 @@ class MarkdownParser:
             )
             if title_heading is not None:
                 self._check_inferred_title(title_heading, metadata.profile)
+                if title_heading.runs:
+                    self._keep_title_scripts(title_heading, metadata, title_heading.runs)
+                else:
+                    self._keep_title_scripts(title_heading, metadata)
         return model
+
+    @staticmethod
+    def _keep_title_scripts(
+        heading: Heading,
+        metadata: DocumentMetadata,
+        runs: list[TextRun] | None = None,
+        name: str = "title",
+    ) -> None:
+        """Keep the runs of a title read from a heading with an HTML script pair.
+
+        A cover or opening shows its title as plain text and leaves the heading
+        out of the body, so `# H<sub>2</sub>O` would never show its subscript.
+        Such a title keeps the heading's runs in `metadata.display_runs`, which
+        the cover and opening write raised or lowered; any other title keeps
+        no runs and its plain text. The runs are read outside a reference
+        scope: the title cannot hold a field and is judged elsewhere.
+
+        Args:
+            heading: The heading that became the title.
+            metadata: The document's metadata.
+            runs: The heading's parse-time runs, when it has them.
+            name: `title`, or `subtitle` for an IB subtitle read from an H2.
+        """
+        if runs is None:
+            if "<" not in heading.text:
+                return
+            with TextParser.reference_scope(None):
+                runs = TextParser.parse_runs(heading.text)
+        if any(isinstance(run, ScriptRun) for run in runs):
+            metadata.display_runs[name] = [replace(run) for run in runs]
 
     def _check_inferred_title(self, heading: Heading, profile: str) -> None:
         """Report the references in a heading that became the document title.
@@ -709,11 +747,13 @@ class MarkdownParser:
             return element
         tokens: TokenMap = {}
         escaped_ats: tuple[int, ...] = ()
+        escaped_tags: tuple[int, ...] = ()
         if element.element_type == ElementType.NUMBERED_HEADING:
             # Its text is already unescaped, so substitute from the source line.
             source = TextParser.tokenize_terms(element.raw_text, self._terms, tokens)
             tokenized = TextParser.cleanup_text(source)
             escaped_ats = TextParser.escaped_ats(source)
+            escaped_tags = TextParser.escaped_script_tags(source)
         else:
             tokenized = TextParser.tokenize_terms(heading.text, self._terms, tokens)
         if tokens:
@@ -726,9 +766,13 @@ class MarkdownParser:
                 element.content = heading
             heading.text = restore_terms(tokenized, tokens)
             # HeadingRenderer drops bold markers because it bolds every run; the
-            # references are judged on the text with them, as in body text.
-            text = tokenized.replace("**", "").strip()
-            runs = TextParser.parse_judged_runs(text, tokenized, escaped_ats)
+            # references are judged on the text with them, as in body text. An
+            # escaped script tag is escaped again, so it stays text.
+            judged, judged_ats = TextParser.restore_escaped_tags(
+                tokenized, escaped_tags, escaped_ats
+            )
+            text = judged.replace("**", "").strip()
+            runs = TextParser.parse_judged_runs(text, judged, judged_ats)
             heading.runs = split_term_runs(runs, tokens)
             if any(isinstance(run, CrossReference) for run in runs):
                 with TextParser.reference_scope(None):
@@ -801,8 +845,18 @@ class MarkdownParser:
                     )
 
     @staticmethod
-    def _strip_comments(lines: list[str]) -> list[str]:
-        """Omit HTML comments while retaining fenced and inline code verbatim."""
+    def _comment_spans(lines: list[str]) -> list[tuple[int, int]]:
+        """Character spans of the HTML comments the parser omits.
+
+        Offsets are in the lines joined by newlines. Fenced and inline code and
+        an escaped `\\<!--` hold none; an unclosed comment runs to the end.
+
+        Args:
+            lines: Document lines.
+
+        Returns:
+            `(start, end)` pairs, end exclusive, in order.
+        """
         text = "\n".join(lines)
         offsets: list[int] = []
         offset = 0
@@ -810,29 +864,64 @@ class MarkdownParser:
             offsets.append(offset)
             offset += len(line) + 1
         line_starts = {start: index for index, start in enumerate(offsets)}
-        pieces: list[str] = []
+        spans: list[tuple[int, int]] = []
         position = 0
         while position < len(text):
             if position in line_starts:
                 block = FenceScanner.scan(lines, line_starts[position])
                 if block:
-                    end = offsets[block[2]] if block[2] < len(offsets) else len(text)
-                    pieces.append(text[position:end])
-                    position = end
+                    position = offsets[block[2]] if block[2] < len(offsets) else len(text)
                     continue
             code = TextParser._CODE_SPAN_RE.match(text, position) if text[position] == "`" else None
             if code:
-                pieces.append(code.group(0))
                 position = code.end()
                 continue
             if text.startswith("<!--", position) and (position == 0 or text[position - 1] != "\\"):
                 close = text.find("-->", position + 4)
                 end = close + 3 if close >= 0 else len(text)
-                pieces.append("\n" * text[position:end].count("\n"))
+                spans.append((position, end))
                 position = end
                 continue
-            pieces.append(text[position])
             position += 1
+        return spans
+
+    @classmethod
+    def comment_line_ranges(cls, lines: list[str]) -> list[tuple[int, int]]:
+        """Line ranges that an HTML comment the parser omits touches.
+
+        A converted-document cleanup keeps these lines as written and never
+        reads them as headings or cover text (`converted_md_cleaner`), so it
+        agrees with the parser on what a comment hides. Ranges that share a
+        line are joined.
+
+        Args:
+            lines: Document lines.
+
+        Returns:
+            `(first, end)` line indexes, end exclusive, in order.
+        """
+        text = "\n".join(lines)
+        ranges: list[tuple[int, int]] = []
+        for start, end in cls._comment_spans(lines):
+            first = text.count("\n", 0, start)
+            last = text.count("\n", 0, max(start, end - 1)) + 1
+            if ranges and first < ranges[-1][1]:
+                ranges[-1] = (ranges[-1][0], max(ranges[-1][1], last))
+            else:
+                ranges.append((first, last))
+        return ranges
+
+    @classmethod
+    def _strip_comments(cls, lines: list[str]) -> list[str]:
+        """Omit HTML comments while retaining fenced and inline code verbatim."""
+        text = "\n".join(lines)
+        pieces: list[str] = []
+        last = 0
+        for start, end in cls._comment_spans(lines):
+            pieces.append(text[last:start])
+            pieces.append("\n" * text[start:end].count("\n"))
+            last = end
+        pieces.append(text[last:])
         return "".join(pieces).split("\n")
 
     @staticmethod
@@ -1612,6 +1701,15 @@ class MarkdownParser:
         """A numbered heading, whose text is unescaped here (see `MarkedHeading`)."""
         text = TextParser.cleanup_text(line)
         escaped_ats = TextParser.escaped_ats(line)
+        escaped_tags = TextParser.escaped_script_tags(line)
+        if escaped_tags:
+            return TagMarkedHeading(
+                level=level,
+                text=text,
+                is_numbered=True,
+                escaped_ats=escaped_ats,
+                escaped_tags=escaped_tags,
+            )
         if escaped_ats:
             return MarkedHeading(level=level, text=text, is_numbered=True, escaped_ats=escaped_ats)
         return Heading(level=level, text=text, is_numbered=True)
@@ -1814,6 +1912,7 @@ class MarkdownParser:
                     and isinstance(elem.content, Heading)
                 ):
                     metadata.title = elem.content.text
+                    self._keep_title_scripts(elem.content, metadata, elem.content.runs or None)
                     title_found = True
                     continue
 
@@ -1825,6 +1924,9 @@ class MarkdownParser:
                     and isinstance(elem.content, Heading)
                 ):
                     metadata.subtitle = elem.content.text
+                    self._keep_title_scripts(
+                        elem.content, metadata, elem.content.runs or None, "subtitle"
+                    )
                     elem.inferred_subtitle = True
                     filtered.append(elem)
                     continue

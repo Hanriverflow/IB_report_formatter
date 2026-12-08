@@ -37,6 +37,7 @@ from typing import Any
 import yaml
 
 from md_parse_html_tables import HtmlTableParser
+from md_parser import MarkdownParser
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # PATTERNS
@@ -47,7 +48,10 @@ _ATX_RE = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
 _DELIMITER_CELL_RE = re.compile(r"^\s*:?-+:?\s*$")
 _CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 _CHAPTER_RE = re.compile(r"^(\d{1,2})\\?\.\s+(.{1,40})$")
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+# A heading's text as the engine shows it (`MarkdownParser.H1_PATTERN` and the
+# others, on the stripped line): everything after the marker, a closing `#` run
+# included, so a moved title or a verified outline item is the text shown.
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _NUMBERED_H1_RE = re.compile(r"^#\s+\d{1,2}\\?\.\s")
 _BR_TAG_RE = re.compile(r"<br\s*/?>$", re.IGNORECASE)
 _IMAGE_RE = re.compile(
@@ -336,49 +340,31 @@ def _html_table_end(lines: list[str], index: int) -> int:
     return len(lines) if end is None else end
 
 
-def _starts_block(lines: list[str], index: int) -> bool:
-    """A line that interrupts a paragraph: fence, ATX heading or table start."""
+def _starts_block(lines: list[str], index: int, comment_starts: set[int]) -> bool:
+    """A line that interrupts a paragraph: fence, ATX heading, table or comment start."""
     line = lines[index]
     return bool(
         _FENCE_RE.match(line)
         or _ATX_RE.match(line)
         or _starts_html_table(line)
         or _starts_pipe_table(lines, index)
-        or "<!--" in line
+        or index in comment_starts
     )
 
 
-def _comment_block_end(lines: list[str], index: int) -> int:
-    """End of a block of whole lines touched by an HTML comment.
-
-    The block runs to the line where the last comment opened on these lines
-    closes (several comments on one line included); an unclosed comment runs
-    to the end of the document. Such lines are kept as written and never read
-    as cover or heading text, because the parser does not show a comment.
-    Comment-like text inside code is kept the same way, which loses nothing.
-    """
-    inside = False
-    while index < len(lines):
-        line, position = lines[index], 0
-        while position < len(line):
-            if inside:
-                close = line.find("-->", position)
-                if close < 0:
-                    break
-                inside, position = False, close + 3
-            else:
-                start = line.find("<!--", position)
-                if start < 0:
-                    break
-                inside, position = True, start + 4
-        index += 1
-        if not inside:
-            return index
-    return index
-
-
 def _split_blocks(lines: list[str]) -> tuple[list[_Block], list[str]]:
-    """Split body lines into blocks; returns the blocks and the trailing blank lines."""
+    """Split body lines into blocks; returns the blocks and the trailing blank lines.
+
+    A block that an HTML comment touches, as the parser reads comments
+    (`MarkdownParser.comment_line_ranges`: never in code, an escaped
+    `\\<!--` or an inline code span), takes every line the comment reaches and
+    is a `comment` block, kept as written: the parser shows none of it, so it
+    is never read as a heading, a table or cover text. A table that holds a
+    comment wholly inside keeps its kind; its band cells refuse the comment.
+    """
+    comments = MarkdownParser.comment_line_ranges(lines)  # sorted, never overlapping
+    comment_starts = {first for first, _ in comments}
+    pending = 0  # the first comment that can still touch a block
     blocks: list[_Block] = []
     gap: list[str] = []
     index = 0
@@ -400,8 +386,8 @@ def _split_blocks(lines: list[str]) -> tuple[list[_Block], list[str]]:
             kind = "indented"
         elif _starts_html_table(line):
             kind, end = "html", _html_table_end(lines, index)
-        elif "<!--" in line:
-            kind, end = "comment", _comment_block_end(lines, index)
+        elif index in comment_starts:
+            kind = "comment"
         elif _starts_pipe_table(lines, index):
             end = index + 2
             while end < len(lines) and _is_pipe_row(lines[end]):
@@ -416,7 +402,7 @@ def _split_blocks(lines: list[str]) -> tuple[list[_Block], list[str]]:
                 while (
                     end < len(lines)
                     and lines[end].strip()
-                    and not _starts_block(lines, end)
+                    and not _starts_block(lines, end, comment_starts)
                     and (
                         in_container
                         or lines[end][:1].isspace()
@@ -425,6 +411,14 @@ def _split_blocks(lines: list[str]) -> tuple[list[_Block], list[str]]:
                 ):
                     end += 1
             kind = "text"
+        while pending < len(comments) and comments[pending][1] <= index:
+            pending += 1
+        scanned, touched = end, False
+        while pending < len(comments) and comments[pending][0] < end:
+            end, touched = max(end, comments[pending][1]), True
+            pending += 1
+        if touched and (kind in ("text", "comment", "indented") or end > scanned):
+            kind = "comment"
         blocks.append(_Block(kind, index, lines[index:end], gap))
         gap = []
         index = end
@@ -455,19 +449,27 @@ def _remove_exporter_preamble(
     """Blank a converter's leading banner and, when verified, its outline.
 
     The first non-blank body line must be a whole `[포맷: DOCX|HWP|HWPX | 페이지:
-    … | 제목: … | 작성자: …]` banner. A `문서 구조:` outline right after it is
-    removed only when every item, counted with repeats, is the text of a
-    top-level one-line heading outside code, lists, quotes and tables, and no
-    HTML comment follows (a comment could hide a heading the outline names).
-    Anything else is kept and reported. Lines are blanked, not deleted, so
-    every report keeps its input line number.
+    … | 제목: … | 작성자: …]` banner; the banners right after it (blank lines
+    between) are the same preamble and go too, so a second pass changes
+    nothing. A `문서 구조:` outline right after them is removed only when every
+    item, counted with repeats, is the text of a top-level one-line heading
+    outside code, lists, quotes, tables and comments, as the engine shows that
+    text (a closing `#` run included), and no HTML comment follows (a comment
+    could hide a heading the outline names). Anything else is kept and
+    reported. Lines are blanked, not deleted, so every report keeps its input
+    line number.
     """
-    first = next((i for i in range(offset, len(lines)) if lines[i].strip()), None)
-    if first is None or not _EXPORT_METADATA_RE.fullmatch(lines[first]):
+
+    def next_line(after: int) -> int | None:
+        return next((i for i in range(after, len(lines)) if lines[i].strip()), None)
+
+    start = next_line(offset)
+    if start is None or not _EXPORT_METADATA_RE.fullmatch(lines[start]):
         return
-    lines[first] = ""
-    report.add(first + 1, "removed external converter metadata banner")
-    start = next((i for i in range(first + 1, len(lines)) if lines[i].strip()), None)
+    while start is not None and _EXPORT_METADATA_RE.fullmatch(lines[start]):
+        lines[start] = ""
+        report.add(start + 1, "removed external converter metadata banner")
+        start = next_line(start + 1)
     if start is None or not _EXPORT_OUTLINE_RE.fullmatch(lines[start]):
         return
     end = start + 1
@@ -482,7 +484,7 @@ def _remove_exporter_preamble(
     # This block scanner deliberately preserves raw HTML. If comments occur,
     # it cannot prove which heading-looking lines the parser will hide; keep
     # the outline rather than infer that its only copy survives in the body.
-    if any("<!--" in line for line in lines[end:]):
+    if MarkdownParser.comment_line_ranges(lines[end:]):
         report.add(
             start + 1, "kept converter outline: HTML comments prevent heading verification", end
         )
@@ -495,7 +497,7 @@ def _remove_exporter_preamble(
         and block.top_level
         and len(block.lines) == 1
         and not block.container
-        if (match := _HEADING_RE.fullmatch(block.lines[0]))
+        if (match := _HEADING_RE.fullmatch(block.lines[0].strip()))
     )
     if not entries or Counter(entries) - headings:
         report.add(
@@ -522,18 +524,24 @@ def _unbold(line: str) -> str | None:
     return None
 
 
+def _numbered_line(block: _Block) -> re.Match[str] | None:
+    """The chapter shape of a one-line top-level block (`1. Title`, bold or not)."""
+    if block.kind != "text" or len(block.lines) != 1 or not block.top_level:
+        return None
+    inner = _unbold(block.lines[0])
+    return _CHAPTER_RE.match(inner if inner is not None else block.lines[0].strip())
+
+
 def _promote_chapter_headings(
     blocks: list[_Block], offset: int, report: ConvertedCleanupReport
 ) -> None:
     """`**1. Title**`, or `1. Title` right before a table or a lone image, becomes `## 1. Title`."""
     for position, block in enumerate(blocks):
-        if block.kind != "text" or len(block.lines) != 1 or not block.top_level:
+        match = _numbered_line(block)
+        if match is None:
             continue
         source = block.lines[0]
         inner = _unbold(source)
-        match = _CHAPTER_RE.match(inner if inner is not None else source.strip())
-        if match is None:
-            continue
         following = blocks[position + 1] if position + 1 < len(blocks) else None
         before_table = (
             following is not None and following.kind in ("pipe", "html") and following.top_level
@@ -544,7 +552,7 @@ def _promote_chapter_headings(
             and following.top_level
             and not following.container
             and len(following.lines) == 1
-            and bool(_image_sources(_core(following.lines[0])))
+            and _is_lone_image(_core(following.lines[0]))
         )
         if inner is None and not before_table and not before_image:
             # Left as list text; a chapter title the rules missed is worth a look.
@@ -690,6 +698,15 @@ def _image_sources(line: str) -> list[str] | None:
     return sources
 
 
+def _is_lone_image(line: str) -> bool:
+    """Whether a line is exactly one image (emphasis aside) with a destination."""
+    images = _IMAGE_RE.findall(line)
+    if len(images) != 1 or _plain(_IMAGE_RE.sub("", line)):
+        return False
+    match = _IMAGE_SOURCE_RE.search(images[0])
+    return match is not None and any(match.groups())
+
+
 def _title_text(line: str) -> str | None:
     """Title candidate: a line that is one bold span, or a level-1 heading."""
     inner = _unbold(line)
@@ -734,14 +751,38 @@ def _paragraph_text(lines: list[str]) -> str:
     return "".join(parts)
 
 
-def _is_chapter(block: _Block) -> bool:
-    """An ATX heading of level 2 or more, or a numbered level-1 heading (up to 3 spaces in)."""
-    if block.kind != "text" or len(block.lines) != 1 or not _ATX_RE.match(block.lines[0]):
+def _is_term_sheet_line(block: _Block) -> bool:
+    """A one-line top-level paragraph or heading that reads `Term Sheet`."""
+    if block.kind != "text" or len(block.lines) != 1 or not block.top_level or block.container:
         return False
-    heading = block.lines[0].lstrip()
-    if _cover_date_text(_core(heading)) is not None:
-        return False
-    return heading.startswith("##") or bool(_NUMBERED_H1_RE.match(heading))
+    core = _core(block.lines[0])
+    return bool(_TERM_SHEET_RE.fullmatch(_plain(_title_text(core) or core)))
+
+
+def _chapters(blocks: list[_Block]) -> list[bool]:
+    """Whether each block is a chapter heading.
+
+    A chapter is an ATX heading of level 2 or more, or a numbered level-1
+    heading (up to 3 spaces in). A heading that is only a date is a cover date
+    instead when the block right before it reads `Term Sheet`, as a converter
+    writes a cover (`# Title`, `# Term Sheet`, `### 2027. 03. 15`); any other
+    dated heading is a chapter, so a dated section keeps its figure.
+    """
+    flags: list[bool] = []
+    for position, block in enumerate(blocks):
+        if block.kind != "text" or len(block.lines) != 1 or not _ATX_RE.match(block.lines[0]):
+            flags.append(False)
+            continue
+        heading = block.lines[0].lstrip()
+        if (
+            _cover_date_text(_core(heading)) is not None
+            and position > 0
+            and _is_term_sheet_line(blocks[position - 1])
+        ):
+            flags.append(False)
+            continue
+        flags.append(heading.startswith("##") or bool(_NUMBERED_H1_RE.match(heading)))
+    return flags
 
 
 def _plain_cover_title_blocks(blocks: list[_Block]) -> set[int]:
@@ -749,7 +790,8 @@ def _plain_cover_title_blocks(blocks: list[_Block]) -> set[int]:
 
     Three adjacent one-line paragraphs, a title, `Term Sheet` and a date, mark
     an unstyled converter cover; the first two are then title lines. Nothing
-    else (free text, lists, several lines) is read as a title here.
+    else (free text, lists, numbered lines, several lines) is read as a title
+    here.
     """
     found: set[int] = set()
     for index in range(len(blocks) - 2):
@@ -763,6 +805,8 @@ def _plain_cover_title_blocks(blocks: list[_Block]) -> set[int]:
         ):
             continue
         title, subtitle, date = [_core(block.lines[0]) for block in trio]
+        if _ORDERED_ITEM_RE.match(trio[0].lines[0]) or _numbered_line(trio[0]):
+            continue  # a list item, or a numbered line the chapter rule reports
         plain_title = _title_text(title) or title
         if (
             _TERM_SHEET_RE.fullmatch(_title_text(subtitle) or subtitle)
@@ -784,11 +828,12 @@ def _extract_cover(
     first chapter heading, indented or not, or at a one-row band table kept as
     a table; ending it early only moves fewer lines.
     """
-    if not any(_is_chapter(block) for block in blocks):
+    chapters = _chapters(blocks)
+    if not any(chapters):
         report.add(0, "no chapter heading found: cover lines were not moved")
         return {}
     first = next(
-        position for position, block in enumerate(blocks) if block.band or _is_chapter(block)
+        position for position, block in enumerate(blocks) if block.band or chapters[position]
     )
     plain_title_blocks = _plain_cover_title_blocks(blocks[:first])
     moves: list[_CoverMove] = []
@@ -815,6 +860,9 @@ def _extract_cover(
                 }.get(block.kind, "table")
             first_line, last_line = _span(block, offset)
             report.add(first_line, f"kept a {what} before the first chapter", last_line)
+            continue
+        if _numbered_line(block):  # kept, and reported once, by the chapter rule
+            title_open = title_open and not titles
             continue
         cores = [_core(line) for line in block.lines]
         kinds = [

@@ -19,6 +19,11 @@ Changelog (captions):
 Changelog (converted input):
     - A balanced pair of HTML `<sup>`/`<sub>` tags without attributes becomes
       superscript or subscript runs; every other script tag stays text.
+    - Review fixes: such runs are `ScriptRun`s; spaced and attributed tags
+      nest and a stray closing tag leaves its group as text; a term value
+      escapes every script tag; escaped tags in text unescaped at parse time
+      are found (`escaped_script_tags`) and escaped again before the next
+      parse (`restore_escaped_tags`).
 """
 
 import logging
@@ -37,6 +42,7 @@ from document_model import (
     TEXT_RUN_FIELDS,
     CrossReference,
     Image,
+    ScriptRun,
     TextRun,
     reference_id_problem,
 )
@@ -294,6 +300,9 @@ class TextParser:
     # HTML script tags as HWP and Word converters write them: no attributes,
     # no spaces. Pairing rules are in `_protect_html_scripts`.
     _HTML_SCRIPT_TAG_RE = re.compile(r"<(/?)(sup|sub)>", re.IGNORECASE)
+    # Any tag of those names, also spaced or with attributes. Only the exact form
+    # above makes a pair, but every such tag nests, and a term value escapes it.
+    _HTML_SCRIPT_LIKE_RE = re.compile(r"<\s*(/?)\s*(sup|sub)(?=[\s/>])[^<>]*>", re.IGNORECASE)
 
     # Inline LaTeX: $...$ but not $$...$$
     _INLINE_LATEX_RE = re.compile(r"(?<![\\$])\$(?!\$)((?:\\.|[^$\\\n])+?)\$(?!\$)")
@@ -922,6 +931,55 @@ class TextParser:
         )
 
     @classmethod
+    def escaped_script_tags(cls, text: str) -> tuple[int, ...]:
+        """Where `cleanup_text(text)` holds the `<` of a script tag that `text` escapes.
+
+        As in `escaped_ats`, the text is unescaped twice, writing such a `<` as
+        two different characters; the offsets where the results differ are
+        those `<`.
+
+        Args:
+            text: Inline Markdown that is unescaped before it is parsed again
+                (a numbered heading).
+
+        Returns:
+            The offsets, in order.
+        """
+        if "\\<" not in text:
+            return ()
+        first, second = cls.cleanup_text(text, lt_as="0"), cls.cleanup_text(text, lt_as="1")
+        return tuple(
+            index
+            for index, (one, other) in enumerate(zip(first, second, strict=True))
+            if one != other
+        )
+
+    @staticmethod
+    def restore_escaped_tags(
+        text: str, escaped_tags: Sequence[int], escaped_ats: Sequence[int] = ()
+    ) -> tuple[str, tuple[int, ...]]:
+        """`text` with a backslash again before each escaped script tag's `<`.
+
+        Args:
+            text: Text unescaped at parse time.
+            escaped_tags: Offsets in `text` from `escaped_script_tags`.
+            escaped_ats: Offsets in `text` of escaped `@` (`escaped_ats`).
+
+        Returns:
+            The text to parse, and `escaped_ats` as offsets in it.
+        """
+        if not escaped_tags:
+            return text, tuple(escaped_ats)
+        pieces: list[str] = []
+        last = 0
+        for offset in escaped_tags:
+            pieces.extend((text[last:offset], "\\"))
+            last = offset
+        pieces.append(text[last:])
+        moved = tuple(at + bisect_right(escaped_tags, at) for at in escaped_ats)
+        return "".join(pieces), moved
+
+    @classmethod
     def _mark_escaped_ats(cls, text: str, escaped_ats: Sequence[int]) -> tuple[str, str] | None:
         """`text` with each escaped `@` written as a mark it does not otherwise hold.
 
@@ -1262,13 +1320,17 @@ class TextParser:
     def _protect_html_scripts(cls, text: str) -> tuple[str, dict[str, tuple[str, str]]]:
         """Replace each balanced `<sup>`/`<sub>` pair with a token.
 
-        A pair is an opening tag and the closing tag of the same name (case
-        ignored) with at least one character and no other script tag between
-        them. Every other script tag stays text exactly as written: an unclosed
-        or unpaired tag, a mismatched pair, an empty pair, and both levels of a
-        nested pair. Escaped `<` and code spans are already tokens here, and a
-        link destination or footnote mark splits the text before this point, so
-        none of them holds a tag.
+        Every `sup`/`sub` tag counts, in any spacing and with attributes
+        (`_HTML_SCRIPT_LIKE_RE`): an opening tag opens a group, a closing tag of
+        the innermost open name closes it, and a closing tag of another name
+        leaves the whole group as text. A pair is a group with nothing else in
+        it: the exact opening and closing tags of one name (case ignored, no
+        spaces or attributes) around at least one character. Every other
+        script tag stays text exactly as written: an unclosed or unpaired tag,
+        a mismatched, empty, spaced or attributed pair, and every level of a
+        nested group. Escaped `<` and code spans are already tokens here, and a
+        link destination or footnote mark splits the text before this point,
+        so none of them holds a tag.
 
         Args:
             text: One segment of inline Markdown without links and footnote marks.
@@ -1279,25 +1341,30 @@ class TextParser:
         if "<" not in text:
             return text, {}
         pairs: list[tuple[Match[str], Match[str]]] = []
-        opening: Match[str] | None = None
-        depth, nested = 0, False
-        for tag in cls._HTML_SCRIPT_TAG_RE.finditer(text):
+        stack: list[tuple[str, Match[str]]] = []
+        nested = False  # the open group holds more than one pair of tags
+        for tag in cls._HTML_SCRIPT_LIKE_RE.finditer(text):
+            name = tag.group(2).lower()
             if not tag.group(1):
-                depth += 1
-                if depth == 1:
-                    opening, nested = tag, False
-                else:
-                    nested = True
-            elif depth:
-                depth -= 1
-                if depth == 0 and opening is not None:
-                    if (
-                        not nested
-                        and opening.group(2).lower() == tag.group(2).lower()
-                        and tag.start() > opening.end()
-                    ):
-                        pairs.append((opening, tag))
-                    opening = None
+                # A tag opened inside an open group nests; one at depth 0 starts a group.
+                nested = bool(stack)
+                stack.append((name, tag))
+                continue
+            if not stack:
+                continue  # a closing tag with nothing open stays text
+            if stack[-1][0] != name:
+                nested = True  # a stray closing tag leaves its group as text
+                continue
+            _, opening = stack.pop()
+            if stack:
+                continue
+            if (
+                not nested
+                and cls._HTML_SCRIPT_TAG_RE.fullmatch(opening.group(0))
+                and cls._HTML_SCRIPT_TAG_RE.fullmatch(tag.group(0))
+                and tag.start() > opening.end()
+            ):
+                pairs.append((opening, tag))
         if not pairs:
             return text, {}
         prefix = "\ue000SCRIPT"
@@ -1318,7 +1385,7 @@ class TextParser:
     def _expand_html_scripts(
         cls, runs: list[TextRun], scripts: dict[str, tuple[str, str]]
     ) -> list[TextRun]:
-        """Turn script tokens into runs: the inner text parsed, raised or lowered.
+        """Turn script tokens into `ScriptRun`s: the inner text parsed, raised or lowered.
 
         The inner text keeps the emphasis around the pair and adds its own.
 
@@ -1338,15 +1405,14 @@ class TextParser:
                     result.append(replace(run, text=run.text[offset : match.start()]))
                 inner, tag = scripts[match.group(0)]
                 for piece in cls._parse_plain_formatting(inner):
-                    result.append(
-                        replace(
-                            piece,
-                            bold=piece.bold or run.bold,
-                            italic=piece.italic or run.italic,
-                            superscript=tag == "sup",
-                            subscript=tag == "sub",
-                        )
+                    values = {name: getattr(piece, name) for name in TEXT_RUN_FIELDS}
+                    values.update(
+                        bold=piece.bold or run.bold,
+                        italic=piece.italic or run.italic,
+                        superscript=tag == "sup",
+                        subscript=tag == "sub",
                     )
+                    result.append(ScriptRun(**values))
                 offset = match.end()
             if offset < len(run.text):
                 result.append(replace(run, text=run.text[offset:]))
@@ -1382,12 +1448,14 @@ class TextParser:
         return bool(cls._INLINE_LATEX_RE.search(text))
 
     @classmethod
-    def _unescape(cls, text: str, at_as: str = "@") -> str:
+    def _unescape(cls, text: str, at_as: str = "@", lt_as: str = "<") -> str:
         """Resolve escapes in text that is not tokenized; literal spans keep the legacy set.
 
         Args:
             text: Raw inline Markdown of a heading, quote line or emphasis part.
             at_as: Written for an escaped `@` (see `escaped_ats`).
+            lt_as: Written for an escaped `<` that begins a script tag (see
+                `escaped_script_tags`).
 
         Returns:
             Text with escapes resolved once.
@@ -1395,7 +1463,11 @@ class TextParser:
 
         def unescape(match: Match[str]) -> str:
             char = match.group(1)
-            return at_as if char == "@" else char
+            if char == "@":
+                return at_as
+            if char == "<" and cls._HTML_SCRIPT_LIKE_RE.match(match.string, match.start(1)):
+                return lt_as
+            return char
 
         pieces: list[str] = []
         offset = 0
@@ -1407,12 +1479,13 @@ class TextParser:
         return "".join(pieces)
 
     @staticmethod
-    def cleanup_text(text: str, at_as: str = "@") -> str:
+    def cleanup_text(text: str, at_as: str = "@", lt_as: str = "<") -> str:
         """Remove markdown artifacts and escape characters (single-pass regex).
 
-        `at_as` is written for an escaped `@` (see `escaped_ats`).
+        `at_as` is written for an escaped `@` (see `escaped_ats`) and `lt_as`
+        for an escaped `<` that begins a script tag (see `escaped_script_tags`).
         """
-        return TextParser.normalize_html_breaks(TextParser._unescape(text, at_as).strip())
+        return TextParser.normalize_html_breaks(TextParser._unescape(text, at_as, lt_as).strip())
 
     @staticmethod
     def cleanup_text_preserve_spacing(text: str) -> str:
@@ -1447,12 +1520,14 @@ class TextParser:
             text: Literal text inserted into a field parsed as inline Markdown.
 
         Returns:
-            Text whose inline syntax, including HTML breaks, is escaped. An `@`
-            before `tbl-` or `fig-` is escaped too, so an inserted term value is
-            never read as a cross-reference.
+            Text whose inline syntax, including HTML breaks and `<sup>`/`<sub>`
+            tags in any form, is escaped. An `@` before `tbl-` or `fig-` is
+            escaped too, so an inserted term value is never read as a
+            cross-reference.
         """
         escaped = cls._ESCAPABLE_RE.sub(r"\\\1", text)
         escaped = cls._REFERENCE_AT_RE.sub(r"\\@", escaped)
+        escaped = cls._HTML_SCRIPT_LIKE_RE.sub(lambda match: "\\" + match.group(0), escaped)
         return cls._LITERAL_BREAK_RE.sub(lambda match: "\\" + match.group(0), escaped)
 
     @classmethod
