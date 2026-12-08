@@ -13,9 +13,10 @@ The parser never promotes short numbered text to headings by default
 
 Changelog (converted input):
     - FIXED: a line an HTML comment touches is read as the parser shows it,
-      without its comments: `## Title <!-- note -->` is a chapter, and a
-      moved or promoted line keeps its comments where they were. Hidden text
-      is never read or moved.
+      without its comments: `## Title <!-- note -->` is a chapter, also up
+      to three spaces in like a heading without a comment, and a moved or
+      promoted line keeps its comments where they were. Hidden text is never
+      read or moved.
     - FIXED: recognize verified exporter preambles, heading-shaped cover dates,
       plain title / Term Sheet / date covers and numbered chapters before images.
     - NEW: chapter headings from bold numbered lines or numbered lines followed
@@ -49,6 +50,7 @@ from md_parser import MarkdownParser
 
 _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _ATX_RE = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+_HEADING_START_RE = re.compile(r"^ {0,3}\S")  # where a heading line may start
 _DELIMITER_CELL_RE = re.compile(r"^\s*:?-+:?\s*$")
 _CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
 _CHAPTER_RE = re.compile(r"^(\d{1,2})\\?\.\s+(.{1,40})$")
@@ -558,13 +560,15 @@ def _shown_heading(block: _Block) -> str | None:
     """The ATX heading a block shows, without its indent, or None.
 
     A one-line text block shows its line (up to three spaces in). A comment
-    block that starts at column 0 shows its first line with shown text, as
-    the parser reads it: stripped and without comments, so
-    `## Title <!-- note -->` and `<!-- note --> ## Title` are headings.
+    block that starts up to three spaces in, as a heading line may, shows
+    its first line with shown text, as the parser reads it: stripped and
+    without comments, so `## Title <!-- note -->` and
+    `<!-- note --> ## Title` are headings, indented or not. Four spaces in,
+    a block is indented, with a comment or without, and never a chapter.
     """
     if block.kind == "text" and len(block.lines) == 1:
         line = block.lines[0]
-    elif block.kind == "comment" and block.top_level:
+    elif block.kind == "comment" and _HEADING_START_RE.match(block.lines[0]):
         line = next((view.strip() for view in block.shown if view.strip()), "")
     else:
         return None

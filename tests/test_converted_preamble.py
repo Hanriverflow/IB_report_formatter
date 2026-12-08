@@ -303,6 +303,10 @@ def clean_and_render(source: str) -> tuple[str, list[str], DocxDocument]:
         ("## Key Terms <!-- 변환기 메모\n이어지는 메모 -->", "Key Terms"),  # runs on (C)
         ("<!-- 변환기 메모 --> ## Key Terms", "Key Terms"),  # before the marker (E)
         ("1. 개요 <!-- 변환기 메모 -->", "1. 개요"),  # numbered line before a table (F)
+        # Second PR feedback: up to three spaces in, as a heading without a comment
+        ("  ## Key Terms <!-- 변환기 메모 -->", "Key Terms"),
+        (" ## Key Terms <!-- 변환기 메모\n이어지는 메모 -->", "Key Terms"),
+        ("   <!-- 변환기 메모 --> ## Key Terms", "Key Terms"),
     ],
 )
 def test_a_chapter_line_with_a_comment_ends_the_cover_and_converts(
@@ -319,6 +323,47 @@ def test_a_chapter_line_with_a_comment_ends_the_cover_and_converts(
     assert not any("메모" in text or "<!--" in text for text, _ in shown)
     assert not any("no chapter heading found" in note for note in notes)
     assert clean_converted_term_sheet(cleaned)[0] == cleaned
+
+
+@pytest.mark.parametrize("indent", [" ", "  ", "   "])
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("", " <!-- 변환기 메모 -->"),
+        ("<!-- 변환기 메모 --> ", ""),
+        ("", " <!-- 변환기 메모\n이어지는 메모 -->"),
+    ],
+)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "# 가상 발행 조건\n\n{i}{b}## Key Terms{a}\n\n본문\n",
+        "# 가상 발행 조건\n\n{i}{b}1. 개요{a}\n\n" + AMOUNTS,
+        "# 가상 발행 조건\n\n{i}{b}**1. 개요**{a}\n\n본문\n",
+        "{i}{b}# 가상 발행 조건{a}\n\n## 1. 개요\n\n본문\n",
+    ],
+)
+def test_an_indented_line_reads_the_same_with_or_without_a_comment(
+    body: str, before: str, after: str, indent: str
+) -> None:
+    # A heading is read up to three spaces in; numbered and cover lines only
+    # at column 0. A comment changes neither: the result is the plain one's.
+    commented, _ = clean_converted_term_sheet(body.format(i=indent, b=before, a=after))
+    plain, _ = clean_converted_term_sheet(body.format(i=indent, b="", a=""))
+    assert commented.replace(before, "", 1).replace(after, "", 1) == plain
+
+
+@pytest.mark.parametrize(
+    "chapter",
+    ["## Key Terms", "## Key Terms <!-- 변환기 메모 -->", "<!-- 변환기 메모 --> ## Key Terms"],
+)
+def test_four_spaces_in_a_chapter_line_is_an_indented_block_with_or_without_a_comment(
+    chapter: str,
+) -> None:
+    source = f"# 가상 발행 조건\n\n    {chapter}\n\n본문\n"
+    cleaned, report = clean_converted_term_sheet(source)
+    assert cleaned == f"---\nprofile: term-sheet\n---\n\n{source}"  # nothing moved
+    assert "no chapter heading found: cover lines were not moved" in report.lines()
 
 
 def test_a_numbered_chapter_keeps_its_comment_after_the_heading_marker() -> None:
