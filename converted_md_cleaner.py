@@ -12,6 +12,8 @@ The parser never promotes short numbered text to headings by default
 `md-format input.md output.md --converted-term-sheet`.
 
 Changelog (converted input):
+    - FIXED: recognize verified exporter preambles, heading-shaped cover dates,
+      plain title / Term Sheet / date covers and numbered chapters before images.
     - NEW: chapter headings from bold numbered lines or numbered lines followed
       by a table; one-row band tables become headings; cover lines before the
       first chapter move to frontmatter; unclear lines stay and are reported.
@@ -28,6 +30,7 @@ Changelog (converted input):
 
 import html
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -84,6 +87,12 @@ _CONFIDENTIAL_MAX_CHARS = 40
 _DISCLAIMER_MIN_CHARS = 80
 _QUOTE_CHARS = 60
 _FRONTMATTER_ORDER = ("profile", "title", "subtitle", "date", "confidential_label", "disclaimer")
+_EXPORT_METADATA_RE = re.compile(
+    r"^\[포맷:\s*(?:DOCX|HWPX?)(?:\s*\|\s*(?:페이지|제목|작성자):[^\[\]|]*)+\]$"
+)
+_EXPORT_OUTLINE_RE = re.compile(r"^(?:📑\s*)?문서 구조:\s*$")
+_OUTLINE_ITEM_RE = re.compile(r"^(?: {4})*- (\S.*?)\s*$")
+_TERM_SHEET_RE = re.compile(r"^Term\s+Sheet$", re.IGNORECASE)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -187,7 +196,10 @@ def clean_converted_term_sheet(text: str) -> tuple[str, ConvertedCleanupReport]:
 
     Only top-level blocks change. Chapter headings: a one-line paragraph
     `1. Title` (at most 40 characters after the number; `1\\.` too) becomes
-    `## 1. Title` when it is bold or the next block is a table. A table with a
+    `## 1. Title` when it is bold or the next block is a table or a standalone
+    image. Recognized external-converter metadata at the start is removed;
+    its outline is removed only when all entries occur as actual headings.
+    A plain title / Term Sheet / date sequence is also a cover. A table with a
     header row and no body rows (an HTML one only when its cells hold plain
     text and nothing is outside them) becomes a `##` heading of its non-empty
     cells joined by ` | `. Blocks before the first heading of level 2 or
@@ -214,6 +226,7 @@ def clean_converted_term_sheet(text: str) -> tuple[str, ConvertedCleanupReport]:
     report = ConvertedCleanupReport()
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     front_lines, existing, offset = _read_frontmatter(lines, report)
+    _remove_exporter_preamble(lines, offset, report)
     blocks, trailing = _split_blocks(lines[offset:])
 
     _promote_chapter_headings(blocks, offset, report)
@@ -331,7 +344,37 @@ def _starts_block(lines: list[str], index: int) -> bool:
         or _ATX_RE.match(line)
         or _starts_html_table(line)
         or _starts_pipe_table(lines, index)
+        or "<!--" in line
     )
+
+
+def _comment_block_end(lines: list[str], index: int) -> int:
+    """End of a block of whole lines touched by an HTML comment.
+
+    The block runs to the line where the last comment opened on these lines
+    closes (several comments on one line included); an unclosed comment runs
+    to the end of the document. Such lines are kept as written and never read
+    as cover or heading text, because the parser does not show a comment.
+    Comment-like text inside code is kept the same way, which loses nothing.
+    """
+    inside = False
+    while index < len(lines):
+        line, position = lines[index], 0
+        while position < len(line):
+            if inside:
+                close = line.find("-->", position)
+                if close < 0:
+                    break
+                inside, position = False, close + 3
+            else:
+                start = line.find("<!--", position)
+                if start < 0:
+                    break
+                inside, position = True, start + 4
+        index += 1
+        if not inside:
+            return index
+    return index
 
 
 def _split_blocks(lines: list[str]) -> tuple[list[_Block], list[str]]:
@@ -357,6 +400,8 @@ def _split_blocks(lines: list[str]) -> tuple[list[_Block], list[str]]:
             kind = "indented"
         elif _starts_html_table(line):
             kind, end = "html", _html_table_end(lines, index)
+        elif "<!--" in line:
+            kind, end = "comment", _comment_block_end(lines, index)
         elif _starts_pipe_table(lines, index):
             end = index + 2
             while end < len(lines) and _is_pipe_row(lines[end]):
@@ -404,6 +449,64 @@ def _span(block: _Block, offset: int) -> tuple[int, int]:
     return first, first + len(block.lines) - 1
 
 
+def _remove_exporter_preamble(
+    lines: list[str], offset: int, report: ConvertedCleanupReport
+) -> None:
+    """Blank a converter's leading banner and, when verified, its outline.
+
+    The first non-blank body line must be a whole `[포맷: DOCX|HWP|HWPX | 페이지:
+    … | 제목: … | 작성자: …]` banner. A `문서 구조:` outline right after it is
+    removed only when every item, counted with repeats, is the text of a
+    top-level one-line heading outside code, lists, quotes and tables, and no
+    HTML comment follows (a comment could hide a heading the outline names).
+    Anything else is kept and reported. Lines are blanked, not deleted, so
+    every report keeps its input line number.
+    """
+    first = next((i for i in range(offset, len(lines)) if lines[i].strip()), None)
+    if first is None or not _EXPORT_METADATA_RE.fullmatch(lines[first]):
+        return
+    lines[first] = ""
+    report.add(first + 1, "removed external converter metadata banner")
+    start = next((i for i in range(first + 1, len(lines)) if lines[i].strip()), None)
+    if start is None or not _EXPORT_OUTLINE_RE.fullmatch(lines[start]):
+        return
+    end = start + 1
+    entries: list[str] = []
+    while end < len(lines) and lines[end].strip():
+        item = _OUTLINE_ITEM_RE.fullmatch(lines[end])
+        if item is None:
+            report.add(start + 1, "kept converter outline: it contains non-outline text")
+            return
+        entries.append(item.group(1))
+        end += 1
+    # This block scanner deliberately preserves raw HTML. If comments occur,
+    # it cannot prove which heading-looking lines the parser will hide; keep
+    # the outline rather than infer that its only copy survives in the body.
+    if any("<!--" in line for line in lines[end:]):
+        report.add(
+            start + 1, "kept converter outline: HTML comments prevent heading verification", end
+        )
+        return
+    blocks, _ = _split_blocks(lines[end:])
+    headings = Counter(
+        match.group(2)
+        for block in blocks
+        if block.kind == "text"
+        and block.top_level
+        and len(block.lines) == 1
+        and not block.container
+        if (match := _HEADING_RE.fullmatch(block.lines[0]))
+    )
+    if not entries or Counter(entries) - headings:
+        report.add(
+            start + 1, "kept converter outline: not every item matches a document heading", end
+        )
+        return
+    for index in range(start, end):
+        lines[index] = ""
+    report.add(start + 1, "removed verified converter outline duplicated by document headings", end)
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # HEADINGS
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -422,7 +525,7 @@ def _unbold(line: str) -> str | None:
 def _promote_chapter_headings(
     blocks: list[_Block], offset: int, report: ConvertedCleanupReport
 ) -> None:
-    """`**1. Title**`, or `1. Title` right before a table, becomes `## 1. Title`."""
+    """`**1. Title**`, or `1. Title` right before a table or a lone image, becomes `## 1. Title`."""
     for position, block in enumerate(blocks):
         if block.kind != "text" or len(block.lines) != 1 or not block.top_level:
             continue
@@ -435,7 +538,15 @@ def _promote_chapter_headings(
         before_table = (
             following is not None and following.kind in ("pipe", "html") and following.top_level
         )
-        if inner is None and not before_table:
+        before_image = (
+            following is not None
+            and following.kind == "text"
+            and following.top_level
+            and not following.container
+            and len(following.lines) == 1
+            and bool(_image_sources(_core(following.lines[0])))
+        )
+        if inner is None and not before_table and not before_image:
             # Left as list text; a chapter title the rules missed is worth a look.
             report.add(
                 offset + block.start + 1,
@@ -445,7 +556,13 @@ def _promote_chapter_headings(
             continue
         heading = f"## {match.group(1)}. {match.group(2).strip()}"
         block.lines[0] = heading
-        reason = "bold numbered line" if inner is not None else "numbered line before a table"
+        reason = (
+            "bold numbered line"
+            if inner is not None
+            else "numbered line before an image"
+            if before_image
+            else "numbered line before a table"
+        )
         report.add(
             offset + block.start + 1, f"heading {_quote(source)} -> {_quote(heading)} ({reason})"
         )
@@ -584,6 +701,13 @@ def _title_text(line: str) -> str | None:
     return None
 
 
+def _cover_date_text(core: str) -> str | None:
+    """The date a cover line holds as its whole text, a date-only heading included."""
+    heading = _HEADING_RE.fullmatch(core)
+    plain = _plain(heading.group(2) if heading else core)
+    return plain if _DATE_RE.fullmatch(plain) else None
+
+
 def _cover_kind(core: str) -> str | None:
     """Classify one cover line; None when the cleanup cannot tell."""
     plain = _plain(core)
@@ -591,7 +715,7 @@ def _cover_kind(core: str) -> str | None:
         return "image"
     if _CONFIDENTIAL_RE.search(plain) and len(plain) <= _CONFIDENTIAL_MAX_CHARS:
         return "confidential"
-    if _DATE_RE.match(plain):
+    if _cover_date_text(core) is not None:
         return "date"
     if len(plain) >= _DISCLAIMER_MIN_CHARS:
         return "long"
@@ -615,7 +739,40 @@ def _is_chapter(block: _Block) -> bool:
     if block.kind != "text" or len(block.lines) != 1 or not _ATX_RE.match(block.lines[0]):
         return False
     heading = block.lines[0].lstrip()
+    if _cover_date_text(_core(heading)) is not None:
+        return False
     return heading.startswith("##") or bool(_NUMBERED_H1_RE.match(heading))
+
+
+def _plain_cover_title_blocks(blocks: list[_Block]) -> set[int]:
+    """Starts of plain one-line paragraphs that are a title and `Term Sheet`.
+
+    Three adjacent one-line paragraphs, a title, `Term Sheet` and a date, mark
+    an unstyled converter cover; the first two are then title lines. Nothing
+    else (free text, lists, several lines) is read as a title here.
+    """
+    found: set[int] = set()
+    for index in range(len(blocks) - 2):
+        trio = blocks[index : index + 3]
+        if not all(
+            block.kind == "text"
+            and block.top_level
+            and not block.container
+            and len(block.lines) == 1
+            for block in trio
+        ):
+            continue
+        title, subtitle, date = [_core(block.lines[0]) for block in trio]
+        plain_title = _title_text(title) or title
+        if (
+            _TERM_SHEET_RE.fullmatch(_title_text(subtitle) or subtitle)
+            and _cover_date_text(date) is not None
+            and _cover_kind(title) in {None, "title"}
+            and 0 < len(plain_title) <= 255
+            and not _INLINE_SYNTAX_RE.search(plain_title)
+        ):
+            found.update(block.start for block in trio[:2])
+    return found
 
 
 def _extract_cover(
@@ -633,6 +790,7 @@ def _extract_cover(
     first = next(
         position for position, block in enumerate(blocks) if block.band or _is_chapter(block)
     )
+    plain_title_blocks = _plain_cover_title_blocks(blocks[:first])
     moves: list[_CoverMove] = []
     titles: list[_CoverMove] = []
     title_open = True
@@ -650,21 +808,25 @@ def _extract_cover(
             if block.kind == "text":
                 what = "list or quote block" if block.top_level else "indented block"
             else:
-                what = {"fence": "code block", "indented": "indented block"}.get(
-                    block.kind, "table"
-                )
+                what = {
+                    "fence": "code block",
+                    "indented": "indented block",
+                    "comment": "HTML comment block",
+                }.get(block.kind, "table")
             first_line, last_line = _span(block, offset)
             report.add(first_line, f"kept a {what} before the first chapter", last_line)
             continue
         cores = [_core(line) for line in block.lines]
-        kinds = [_cover_kind(core) for core in cores]
+        kinds = [
+            "title" if block.start in plain_title_blocks else _cover_kind(core) for core in cores
+        ]
         if set(kinds) <= {None, "long"} and len(_plain(" ".join(cores))) >= _DISCLAIMER_MIN_CHARS:
             indexes = tuple(range(len(block.lines)))
             moves.append(_CoverMove(block, indexes, "disclaimer", _paragraph_text(block.lines)))
             title_open = title_open and not titles
             continue
         for index, (core, kind) in enumerate(zip(cores, kinds, strict=True)):
-            plain = _plain(core)
+            plain = _cover_date_text(core) or _plain(core)
             if block.lines[index][:1].isspace():  # a continuation line is never moved on its own
                 title_open = title_open and not titles
                 keep(block, index, "an indented line")

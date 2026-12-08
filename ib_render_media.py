@@ -10,6 +10,8 @@ Changelog (charts, E10):
 Changelog (alt text):
     - An inserted author image without a description adds a rendering warning
       (`IBDocumentRenderer.warnings`) that never rejects; the document is unchanged.
+    - A converter's stand-in description `image` stays the picture's alt text
+      but is not printed as a caption under an unnumbered picture.
 """
 
 import logging
@@ -59,6 +61,9 @@ class ImageRenderer:
     # Word's default left/right cell margin when a table does not set one.
     _DEFAULT_CELL_MARGIN_TWIPS = 108
     _URI_RE = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://|data:)", re.IGNORECASE)
+    # HWP and Word converters write this word for every picture; it says
+    # nothing a reader needs under the picture (case and spaces ignored).
+    _STAND_IN_DESCRIPTION = "image"
 
     def __init__(self, doc: DocxDocument):
         self.doc = doc
@@ -285,7 +290,7 @@ class ImageRenderer:
                     TextRenderer.write_caption_number(caption_para, piece, style)
                 else:
                     style(caption_para.add_run(piece.text))
-        elif alt_text:
+        elif alt_text and alt_text.strip().casefold() != self._STAND_IN_DESCRIPTION:
             caption_para = self.doc.add_paragraph()
             caption_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
             caption_run = caption_para.add_run(alt_text)

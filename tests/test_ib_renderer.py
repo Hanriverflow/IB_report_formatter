@@ -340,6 +340,37 @@ class TestImageRendererMimeTypes:
         reopened = Document(str(output_path))
         assert reopened.inline_shapes[0]._inline.docPr.get("descr") == "Revenue bridge"
 
+    @pytest.mark.parametrize("alt", ["image", "Image", " IMAGE ", "image 1", "구조도"])
+    def test_a_converter_stand_in_description_is_alt_text_but_no_caption(self, tmp_path, alt):
+        """`image` from an HWP/Word converter stays alt text; other text is still a caption."""
+        from ib_renderer import IBDocumentRenderer
+        from md_parser import MarkdownParser
+
+        (tmp_path / "diagram.png").write_bytes(PNG_BYTES)
+        image = (tmp_path / "diagram.png").as_posix()
+        model = MarkdownParser(profile="plain").parse(f"![{alt}]({image})\n")
+        doc = IBDocumentRenderer(options=RenderOptions(profile="plain", strict=True)).render(
+            model, asset_roots=(tmp_path,)
+        )
+        output = tmp_path / "caption.docx"
+        doc.save(output)
+        reopened = Document(output)
+        assert reopened.inline_shapes[0]._inline.docPr.get("descr") == alt
+        printed = [p.text for p in reopened.paragraphs if p.text]
+        assert (alt in printed) == (alt.strip().casefold() != "image")
+
+    def test_a_numbered_figure_keeps_its_caption_whatever_its_description(self, tmp_path):
+        from ib_renderer import IBDocumentRenderer
+        from md_parser import MarkdownParser
+
+        (tmp_path / "diagram.png").write_bytes(PNG_BYTES)
+        image = (tmp_path / "diagram.png").as_posix()
+        model = MarkdownParser(profile="plain").parse(f"![image]({image}){{#fig-flow}}\n")
+        doc = IBDocumentRenderer(options=RenderOptions(profile="plain", strict=True)).render(
+            model, asset_roots=(tmp_path,)
+        )
+        assert "그림 1. image" in [p.text for p in doc.paragraphs]
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # LATEX RENDERER TESTS

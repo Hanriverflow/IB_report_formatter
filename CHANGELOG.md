@@ -10,6 +10,13 @@ Whole-project audit of 2026-11-15: defects found by reading every module, each r
 - **Strict mode rejects two more losses.** A diagram arrow that names a box that is not defined, and a table `schedule` that states `average_life` while its repayments add up to zero, are reported; they used to pass without a word.
 - **`md-format` writes different text** for the inputs listed under "Formatter" below (a stray digit before a generated heading, colons inside code, backslashes and bold in generated frontmatter). It also reads a relative path as given instead of a file of the same name in the project's parent folder.
 - **Removed, unused public names:** `CalloutRenderer.render_executive_summary`, `FootnoteParser.find_inline_references`, `LaTeXParser.INLINE_RE`, `LaTeXParser.extract_inline_segments`, `MarkdownParser.CODE_FENCE_PATTERN`.
+- **Converted documents render differently** where they showed one of the four defects below: date columns of financial tables, `<sup>`/`<sub>` tags in text, an `image` caption, and `md-format --converted-term-sheet` covers.
+
+### Converted documents (fixes from the 2026-10-01 review of converted term sheets and an investment memorandum)
+- A financial table without column roles reads a column whose lowest header cell is exactly `년도`, `연도`, `기준월`, `기준일`, `연월`, `일자`, `날짜`, `date`, `year` or `as of` as a `date` column: `2024.06` stays `2024.06` (it showed `2,024.06`) and the column is left-aligned. A header over several columns never decides; spec roles win; the parsed model is unchanged.
+- A balanced `<sup>…</sup>` or `<sub>…</sub>` pair without attributes in text, headings, lists and pipe-table cells becomes superscript or subscript (the tags printed as text). Every other script tag stays text as written.
+- A picture whose description is the converter's stand-in `image` keeps it as alt text but no longer prints it as a caption; a numbered figure keeps its caption.
+- `md-format --converted-term-sheet` removes a leading `[포맷: DOCX|HWP|HWPX | …]` banner, and the `문서 구조:` outline after it only when every item is a document heading; it reads a date-only heading (`### 2027. 03. 15`) as the cover date instead of the end of the cover, reads three plain paragraphs title / `Term Sheet` / date as a cover, makes a numbered line right before a lone image a chapter heading, and keeps lines touched by an HTML comment as written (a commented heading was taken as the title). Every change is reported with its input line.
 
 ### Markdown reading
 - Escaped punctuation in a callout stays literal, as in a paragraph: `> \*literal\*` shows `*literal*` (it showed italic `literal`). A callout whose first line is a label followed by `<br>` no longer drops the text after the `<br>`.

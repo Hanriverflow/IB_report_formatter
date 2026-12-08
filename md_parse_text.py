@@ -15,6 +15,10 @@ Changelog (captions):
     - Fifth check: an `@…` right after other text that names a target is
       reported (never split); the `tbl-`/`fig-` prefix is matched in any case
       so that capitals are reported by the ID check.
+
+Changelog (converted input):
+    - A balanced pair of HTML `<sup>`/`<sub>` tags without attributes becomes
+      superscript or subscript runs; every other script tag stays text.
 """
 
 import logging
@@ -287,6 +291,9 @@ class TextParser:
         re.IGNORECASE | re.DOTALL,
     )
     _COLOR_STYLE_RE = re.compile(r"color\s*:\s*(#[0-9A-Fa-f]{6})", re.IGNORECASE)
+    # HTML script tags as HWP and Word converters write them: no attributes,
+    # no spaces. Pairing rules are in `_protect_html_scripts`.
+    _HTML_SCRIPT_TAG_RE = re.compile(r"<(/?)(sup|sub)>", re.IGNORECASE)
 
     # Inline LaTeX: $...$ but not $$...$$
     _INLINE_LATEX_RE = re.compile(r"(?<![\\$])\$(?!\$)((?:\\.|[^$\\\n])+?)\$(?!\$)")
@@ -1207,7 +1214,13 @@ class TextParser:
 
     @classmethod
     def _parse_plain_formatting(cls, text: str) -> list[TextRun]:
-        """Parse bold, italic, superscript, and subscript runs from plain text."""
+        """Parse bold, italic, superscript, and subscript runs from plain text.
+
+        A balanced `<sup>`/`<sub>` pair is one unit while emphasis is split, so
+        `**CO<sub>2</sub>**` pairs its asterisks, and then becomes runs of its own
+        (`_protect_html_scripts`, `_expand_html_scripts`).
+        """
+        text, scripts = cls._protect_html_scripts(text)
         runs: list[TextRun] = []
         parts = cls._INLINE_FORMAT_SPLIT_RE.split(text)
 
@@ -1243,7 +1256,101 @@ class TextParser:
             if cleaned:
                 runs.append(TextRun(text=cleaned))
 
-        return runs
+        return cls._expand_html_scripts(runs, scripts) if scripts else runs
+
+    @classmethod
+    def _protect_html_scripts(cls, text: str) -> tuple[str, dict[str, tuple[str, str]]]:
+        """Replace each balanced `<sup>`/`<sub>` pair with a token.
+
+        A pair is an opening tag and the closing tag of the same name (case
+        ignored) with at least one character and no other script tag between
+        them. Every other script tag stays text exactly as written: an unclosed
+        or unpaired tag, a mismatched pair, an empty pair, and both levels of a
+        nested pair. Escaped `<` and code spans are already tokens here, and a
+        link destination or footnote mark splits the text before this point, so
+        none of them holds a tag.
+
+        Args:
+            text: One segment of inline Markdown without links and footnote marks.
+
+        Returns:
+            The text with tokens, and token -> (inner text, tag name).
+        """
+        if "<" not in text:
+            return text, {}
+        pairs: list[tuple[Match[str], Match[str]]] = []
+        opening: Match[str] | None = None
+        depth, nested = 0, False
+        for tag in cls._HTML_SCRIPT_TAG_RE.finditer(text):
+            if not tag.group(1):
+                depth += 1
+                if depth == 1:
+                    opening, nested = tag, False
+                else:
+                    nested = True
+            elif depth:
+                depth -= 1
+                if depth == 0 and opening is not None:
+                    if (
+                        not nested
+                        and opening.group(2).lower() == tag.group(2).lower()
+                        and tag.start() > opening.end()
+                    ):
+                        pairs.append((opening, tag))
+                    opening = None
+        if not pairs:
+            return text, {}
+        prefix = "\ue000SCRIPT"
+        while prefix in text:
+            prefix += "X"
+        scripts: dict[str, tuple[str, str]] = {}
+        pieces: list[str] = []
+        last = 0
+        for opening, closing in pairs:
+            token = f"{prefix}{len(scripts)}\ue001"
+            scripts[token] = (text[opening.end() : closing.start()], opening.group(2).lower())
+            pieces.extend((text[last : opening.start()], token))
+            last = closing.end()
+        pieces.append(text[last:])
+        return "".join(pieces), scripts
+
+    @classmethod
+    def _expand_html_scripts(
+        cls, runs: list[TextRun], scripts: dict[str, tuple[str, str]]
+    ) -> list[TextRun]:
+        """Turn script tokens into runs: the inner text parsed, raised or lowered.
+
+        The inner text keeps the emphasis around the pair and adds its own.
+
+        Args:
+            runs: Runs parsed from text whose pairs were replaced by tokens.
+            scripts: Token -> (inner text, tag name) from `_protect_html_scripts`.
+
+        Returns:
+            The runs with every token replaced.
+        """
+        tokens = re.compile("|".join(re.escape(token) for token in scripts))
+        result: list[TextRun] = []
+        for run in runs:
+            offset = 0
+            for match in tokens.finditer(run.text):
+                if match.start() > offset:
+                    result.append(replace(run, text=run.text[offset : match.start()]))
+                inner, tag = scripts[match.group(0)]
+                for piece in cls._parse_plain_formatting(inner):
+                    result.append(
+                        replace(
+                            piece,
+                            bold=piece.bold or run.bold,
+                            italic=piece.italic or run.italic,
+                            superscript=tag == "sup",
+                            subscript=tag == "sub",
+                        )
+                    )
+                offset = match.end()
+            if offset < len(run.text):
+                result.append(replace(run, text=run.text[offset:]))
+        return result
 
     @staticmethod
     def flanked(part: str, delimiter: str) -> bool:
