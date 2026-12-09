@@ -2,7 +2,7 @@
 
 import logging
 import re
-from collections.abc import Callable, Set
+from collections.abc import Callable, Sequence, Set
 from dataclasses import replace
 from typing import Any
 
@@ -55,6 +55,13 @@ class TableRenderer:
 
     _EMUS_PER_INCH = 914400
     _COLUMN_SAMPLE_SIZE = 3
+    # Roles whose cells keep their written text (no amount formatting).
+    _TEXT_ROLES = frozenset({"text", "code", "date"})
+    # A financial-table header that is exactly one of these labels (case and
+    # spacing ignored) heads dates or years: see `_column_roles`.
+    _DATE_HEADER_LABELS = frozenset(
+        {"년도", "연도", "기준월", "기준일", "연월", "일자", "날짜", "date", "year", "as of"}
+    )
     _TOKEN_SPLIT_RE = re.compile(r"\s+")
     _NUMERIC_LIKE_RE = re.compile(
         r"^\(?[+-]?\d[\d,]*(?:\.\d+)?\)?\s*"
@@ -90,12 +97,23 @@ class TableRenderer:
         # Profile-only layout; merge emission itself is shared by every profile.
         self.term_sheet = term_sheet
         self.house_style = house_style or TermSheetStyle()
+        # The table being rendered and its column roles (`_column_roles`).
+        self._roles: tuple[Table, list[str | None]] | None = None
 
     def render(self, table: Table):
         """Render a table"""
         # The same rule decides whether the table's caption gets a number.
         if not table_is_drawn(table):
             return
+        # Roles are read once per table; sizing, alignment and rows share them.
+        self._roles = None
+        try:
+            self._render_table(table)
+        finally:
+            self._roles = None
+
+    def _render_table(self, table: Table) -> None:
+        """Render a drawn table (see `render`)."""
 
         row_count = len(table.rows)
         col_count = table.col_count
@@ -145,6 +163,7 @@ class TableRenderer:
             self._render_header_row(word_rows[h_idx], table.rows[h_idx], col_count, covered, h_idx)
 
         # Render data rows based on table type
+        roles = self._column_roles(table)
         for r_idx, row in enumerate(table.rows[header_rows:], header_rows):
             self._render_data_row(
                 word_rows[r_idx],
@@ -153,7 +172,7 @@ class TableRenderer:
                 col_count,
                 table.table_type,
                 column_kinds,
-                table.column_types,
+                roles,
                 table.alignments,
                 covered,
                 header_rows,
@@ -285,6 +304,7 @@ class TableRenderer:
             word_table, sum(widths), open_sides=self.house_style.table_sides == "open"
         )
 
+        column_roles = self._column_roles(table)
         line_counts = [0] * row_count
         # python-docx builds the whole row list on every `rows[i]`; build it once.
         word_rows = list(word_table.rows)
@@ -315,6 +335,7 @@ class TableRenderer:
                     column_index,
                     table,
                     column_kinds,
+                    column_roles,
                 )
                 if bottom == row_index:  # multi-row owners are excluded from row estimates
                     lines = estimate_cell_lines(
@@ -392,6 +413,7 @@ class TableRenderer:
         """
         natural = [0] * table.col_count
         spanning: list[tuple[int, int, int]] = []
+        roles = self._column_roles(table)
         for row_index, row in enumerate(table.rows):
             header = row_index < table.header_rows
             for index in range(min(len(row.cells), table.col_count)):
@@ -408,7 +430,7 @@ class TableRenderer:
                     runs = cell.runs or TextParser.parse_runs_plain(cell.content)
                     size, bold, markers = STYLE.TABLE_HEADER_SIZE, True, False
                 else:
-                    role = table.column_types[index] if table.column_types else None
+                    role = roles[index] if index < len(roles) else None
                     # Widths are judged on the written text (no `negative` style).
                     content, runs = self._display_content(cell, role, table.table_type)
                     runs = runs or TextParser.parse_runs_plain(content)
@@ -467,6 +489,7 @@ class TableRenderer:
         column_index: int,
         table: Table,
         column_kinds: list[str],
+        column_roles: Sequence[str | None] = (),
     ) -> tuple[list[str], Pt]:
         """Fill and style one owner cell exactly once, one paragraph per line.
 
@@ -478,7 +501,7 @@ class TableRenderer:
         Returns:
             The cell's line texts and base text size, for row-split estimation.
         """
-        column_role = table.column_types[column_index] if table.column_types else None
+        column_role = column_roles[column_index] if column_index < len(column_roles) else None
         fill: str | None = None
         color: RGBColor | None = None
         alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -765,8 +788,14 @@ class TableRenderer:
             return []
 
         resolved_column_kinds = column_kinds or self._infer_column_kinds(table)
+        roles = self._column_roles(table)
         column_infos = [
-            self._build_column_info(table, col_idx, resolved_column_kinds[col_idx])
+            self._build_column_info(
+                table,
+                col_idx,
+                resolved_column_kinds[col_idx],
+                roles[col_idx] if col_idx < len(roles) else None,
+            )
             for col_idx in range(table.col_count)
         ]
         min_widths = [
@@ -810,7 +839,9 @@ class TableRenderer:
             return relaxed
         return minimums
 
-    def _build_column_info(self, table: Table, col_idx: int, column_kind: str) -> dict[str, Any]:
+    def _build_column_info(
+        self, table: Table, col_idx: int, column_kind: str, role: str | None = None
+    ) -> dict[str, Any]:
         """Summarize the content profile of a single column."""
         texts = []
 
@@ -819,7 +850,7 @@ class TableRenderer:
                 continue
 
             cell = row.cells[col_idx]
-            text = self._cell_display_text(cell, table.table_type).strip()
+            text = self._cell_display_text(cell, table.table_type, role).strip()
             if not text:
                 continue
 
@@ -836,13 +867,61 @@ class TableRenderer:
         }
 
     def _infer_column_kinds(self, table: Table) -> list[str]:
+        """Each column's kind: from its role, else from the first few data cells.
+
+        Text, code and date roles are text columns and the other roles numeric.
+        """
+        return [
+            self._infer_column_kind(table, col_idx)
+            if role is None
+            else "text"
+            if role in self._TEXT_ROLES
+            else "numeric"
+            for col_idx, role in enumerate(self._column_roles(table))
+        ]
+
+    def _column_roles(self, table: Table) -> list[str | None]:
+        """Each column's role: the spec's roles, else a date role read from its header.
+
+        Read once for the table being rendered and reused (`render`), so the
+        header scan does not grow with the number of body rows.
+        """
+        if self._roles is not None and self._roles[0] is table:
+            return list(self._roles[1])
+        roles = self._read_column_roles(table)
+        self._roles = (table, roles)
+        return list(roles)
+
+    def _read_column_roles(self, table: Table) -> list[str | None]:
+        """Read each column's role (see `_column_roles`).
+
+        Spec roles always win; they cover every column. Without them, a column
+        of a financial table has the `date` role when its lowest header cell
+        that is neither empty nor spread over several columns reads exactly as
+        one of `_DATE_HEADER_LABELS` (case and spacing ignored): `2024.06` under
+        `년도` is a period and keeps its written form instead of `2,024.06`. A
+        label over several columns never decides, so a group label cannot make
+        its amount columns dates. Every other column has no role (None) and
+        renders exactly as before.
+        """
         if table.column_types:
-            return [
-                "text" if role in {"text", "code", "date"} else "numeric"
-                for role in table.column_types
-            ]
-        """Infer each column's semantic type from the first few data cells."""
-        return [self._infer_column_kind(table, col_idx) for col_idx in range(table.col_count)]
+            return list(table.column_types)
+        roles: list[str | None] = [None] * table.col_count
+        if table.table_type != TableType.FINANCIAL:
+            return roles
+        header_rows = table.rows[: min(table.header_rows, len(table.rows))]
+        for col_idx in range(table.col_count):
+            for row in reversed(header_rows):
+                if col_idx >= len(row.cells) or self._is_span_cell(row, col_idx):
+                    continue
+                cell = row.cells[col_idx]
+                label = "".join(run.text for run in cell.runs) if cell.runs else cell.content
+                label = " ".join(label.split()).casefold()
+                if label:
+                    if label in self._DATE_HEADER_LABELS:
+                        roles[col_idx] = "date"
+                    break
+        return roles
 
     def _infer_column_kind(self, table: Table, col_idx: int) -> str:
         """Classify a column as text or numeric using the first 2-3 body cells.
@@ -1023,15 +1102,22 @@ class TableRenderer:
         )
         return max(available_width, int(Inches(3.0)))
 
-    def _cell_display_text(self, cell_data: TableCell, table_type: TableType) -> str:
+    def _cell_display_text(
+        self, cell_data: TableCell, table_type: TableType, role: str | None = None
+    ) -> str:
         """Return display text used for width estimation and column-kind inference.
 
         A table's `negative` style never enters here: alignment, column kinds and
         widths are judged on the written text, exactly as without the setting.
+        A date role is measured as written, as it is shown. (Text and code
+        roles keep the earlier measure of a numeric cell, formatted, although
+        they show the written text; changing it would move existing widths.)
         """
         shown = term_cell_text(cell_data)
         if shown is not None:
             return shown  # term values are shown exactly as written in `terms:`
+        if role == "date":
+            return cell_data.content
         if table_type == TableType.FINANCIAL and cell_data.is_numeric:
             return self._format_financial_number(cell_data.content)
         return cell_data.content
@@ -1096,7 +1182,7 @@ class TableRenderer:
         col_count: int,
         table_type: TableType,
         column_kinds: list[str],
-        column_types: list[str] | None = None,
+        column_types: Sequence[str | None] | None = None,
         alignments: list[str] | None = None,
         covered: Set[tuple[int, int]] = frozenset(),
         header_rows: int = 1,

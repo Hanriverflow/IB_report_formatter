@@ -6,9 +6,17 @@ Changelog (repeated references):
       reference stays native inside a hidden `_Ref_fn_<n>` bookmark; every
       later one is `NOTEREF _Ref_fn_<n> \\f \\h` with the shown number cached,
       as Word's own footnote cross-reference writes it.
+
+Changelog (converted input):
+    - FIXED: text raised by an HTML `<sup>` pair (`x<sup>9</sup>`) was read as
+      the legacy footnote marker 9. Such runs are registered while rendering
+      (`collect_script_runs`) and never read as markers; a marker is ASCII
+      digits only, so `^²^` is no longer an error.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, cast
@@ -31,6 +39,38 @@ from term_variables import is_term_run
 # Hidden bookmark around the first reference of a note referenced again; the
 # number is the note's shown number, so the name stays within Word's 40 characters.
 FOOTNOTE_BOOKMARK_PREFIX = "_Ref_fn_"
+
+# `w:r` elements of one render that show text an HTML `<sup>`/`<sub>` pair
+# raises or lowers (`ScriptRun`); see `collect_script_runs`.
+_SCRIPT_RUNS: ContextVar[set[Any] | None] = ContextVar("script_runs", default=None)
+
+
+@contextmanager
+def collect_script_runs() -> Iterator[None]:
+    """Remember, for one render, the runs that show an HTML script pair's text.
+
+    The legacy footnote inference reads superscript digits after the body is
+    rendered, from the Word runs alone; the registry tells it which of them
+    are an exponent the author wrote with `<sup>`, never a marker.
+    """
+    token = _SCRIPT_RUNS.set(set())
+    try:
+        yield
+    finally:
+        _SCRIPT_RUNS.reset(token)
+
+
+def register_script_run(run: Any) -> None:
+    """Register a rendered `w:r` element of a `ScriptRun`; a no-op outside a render."""
+    runs = _SCRIPT_RUNS.get()
+    if runs is not None:
+        runs.add(run)
+
+
+def is_script_run(run: Any) -> bool:
+    """Whether a `w:r` element shows a `ScriptRun` registered in this render."""
+    runs = _SCRIPT_RUNS.get()
+    return runs is not None and run in runs
 
 
 class FootnoteRenderer:
@@ -188,15 +228,17 @@ class FootnoteRenderer:
     def _collect_reference_runs(self, footnotes: dict) -> list[tuple[object, int]]:
         """Find superscript numeric runs that correspond to known footnotes.
 
-        A term value is text the author wrote in `terms:`, never a footnote marker.
+        A term value is text the author wrote in `terms:`, and text raised by
+        an HTML `<sup>` pair an exponent; neither is ever a footnote marker. A
+        marker is ASCII digits only.
         """
         references: list[tuple[object, int]] = []
         for paragraph in self._iter_document_paragraphs():
             for run in paragraph.runs:
-                if is_term_run(run._r):
+                if is_term_run(run._r) or is_script_run(run._r):
                     continue
                 text = run.text.strip()
-                if not text.isdigit():
+                if not (text.isascii() and text.isdigit()):
                     continue
                 if not run.font.superscript:
                     continue

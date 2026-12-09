@@ -37,7 +37,9 @@ from document_model import (
     DocumentModel,
     ElementType,
     NumberedTable,
+    ScriptRun,
     Table,
+    TableCell,
     TableType,
     reference_id_problem,
 )
@@ -946,6 +948,30 @@ def _resolved_schedule(table: Table, terms: Mapping[str, Any]) -> ScheduleSpec:
     )
 
 
+def _schedule_cell_text(cell: TableCell) -> str:
+    """A cell's text as the schedule check reads it.
+
+    Text raised or lowered by an HTML `<sup>`/`<sub>` pair keeps its tags, so
+    `10<sup>2</sup>` cannot be read as the amount 102 and is reported as
+    unreadable, as it was before such pairs were drawn. Every other run is
+    read as before.
+
+    Args:
+        cell: A body cell after term substitution.
+
+    Returns:
+        The text passed to the arithmetic check.
+    """
+    pieces: list[str] = []
+    for run in cell.runs:
+        if isinstance(run, ScriptRun):
+            tag = "sup" if run.superscript else "sub"
+            pieces.append(f"<{tag}>{run.text}</{tag}>")
+        else:
+            pieces.append(run.text)
+    return "".join(pieces)
+
+
 def check_schedules(model: DocumentModel) -> None:
     """Check every table with a `schedule` spec and add model warnings for disagreements.
 
@@ -970,7 +996,7 @@ def check_schedules(model: DocumentModel) -> None:
             model.warnings.append(f"Table {index} schedule: {error}")
             continue
         rows = [
-            ["".join(run.text for run in cell.runs) for cell in row.cells]
+            [_schedule_cell_text(cell) for cell in row.cells]
             for row in table.rows[table.header_rows :]
         ]
         model.warnings.extend(

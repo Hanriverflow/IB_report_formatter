@@ -52,6 +52,7 @@ from document_model import (
     Heading,
     MarkedHeading,
     Paragraph,
+    TagMarkedHeading,
     TextRun,
 )
 from document_profiles import document_version
@@ -1135,7 +1136,13 @@ def render_term_sheet_heading(doc: Any, heading: Heading, render_runs: RenderRun
     if heading.runs:
         runs = heading.runs
     elif isinstance(heading, MarkedHeading):  # an escaped `@` is never a reference
-        runs = TextParser.parse_judged_runs(heading.text, heading.text, heading.escaped_ats)
+        # An escaped script tag is escaped again, so it stays text.
+        text, escaped_ats = TextParser.restore_escaped_tags(
+            heading.text,
+            heading.escaped_tags if isinstance(heading, TagMarkedHeading) else (),
+            heading.escaped_ats,
+        )
+        runs = TextParser.parse_judged_runs(text, text, escaped_ats)
     else:
         runs = TextParser.parse_runs(heading.text)
     render_runs(

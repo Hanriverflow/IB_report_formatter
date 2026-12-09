@@ -29,10 +29,11 @@ from docx.shared import Inches, Pt, RGBColor
 from document_model import (
     CaptionNumber,
     CrossReference,
+    ScriptRun,
     figure_id_problem,
 )
 from ib_render_fonts import FontStyler
-from ib_render_footnotes import FootnoteRenderer
+from ib_render_footnotes import FootnoteRenderer, register_script_run
 from ib_render_media import ImageRenderer, LaTeXRenderer
 from input_safety import DEFAULT_LIMITS, AssetOutsideRootError, InputLimitError
 from md_parser import Image, ReferenceScope, TextParser, TextRun
@@ -283,6 +284,8 @@ class TextRenderer:
             if run_color:
                 run.font.color.rgb = run_color
             FontStyler.set_east_asian_font(run)
+            if isinstance(run_data, ScriptRun):
+                register_script_run(run._r)
             if run_data.footnote_id is not None:
                 FootnoteRenderer._replace_with_native_reference(run, run_data.footnote_id)
             if run_data.hyperlink:

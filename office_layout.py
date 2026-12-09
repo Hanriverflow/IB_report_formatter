@@ -27,12 +27,19 @@ Changelog (Korean spacing):
       Word's automatic spacing (`setup_korean_spacing`).
     - The IB profiles do the same, so `2025년` and `300억원` print tight there too.
 
+Changelog (converted input):
+    - A title read from a heading that holds an HTML `<sup>`/`<sub>` pair shows
+      those runs raised or lowered (`script_pieces`, `write_script_pieces`);
+      every other title keeps its plain text.
+
 Changelog (hardening):
     - Scope native list instances to their parent item and override the actual level.
     - Reuse memo title/metadata typography for cover-free IB reports, adding subtitles.
 """
 
+from collections.abc import Sequence
 from copy import deepcopy
+from dataclasses import replace
 
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -40,6 +47,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Inches, Pt
 from docx.text.paragraph import Paragraph
+from docx.text.run import Run
 
 from document_model import (
     DocumentMetadata,
@@ -47,6 +55,7 @@ from document_model import (
     ElementType,
     Heading,
     ListItem,
+    ScriptRun,
     Table,
     TableCell,
     TableRow,
@@ -70,6 +79,74 @@ def add_text(
     run.bold = bold
     run._element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:eastAsia"), STYLE.KOREAN_FONT)
     return paragraph
+
+
+def script_pieces(runs: Sequence[TextRun] | None) -> list[TextRun] | None:
+    """The runs to write a title or preview from, when they hold an HTML script pair.
+
+    Args:
+        runs: A title's display runs or a heading's runs.
+
+    Returns:
+        The runs when one of them is a `ScriptRun`; otherwise None, and the
+        caller writes its plain text as before.
+    """
+    if runs and any(isinstance(run, ScriptRun) for run in runs):
+        return list(runs)
+    return None
+
+
+def slice_pieces(pieces: Sequence[TextRun], start: int, end: int) -> list[TextRun]:
+    """The part of `pieces` whose joined text is `text[start:end]`.
+
+    Args:
+        pieces: Runs whose texts join to `text`.
+        start: First character kept.
+        end: One past the last character kept.
+
+    Returns:
+        The runs cut to that range; runs outside it are left out.
+    """
+    kept: list[TextRun] = []
+    offset = 0
+    for piece in pieces:
+        low, high = max(start, offset), min(end, offset + len(piece.text))
+        if low < high:
+            kept.append(replace(piece, text=piece.text[low - offset : high - offset]))
+        offset += len(piece.text)
+    return kept
+
+
+def strip_pieces(pieces: Sequence[TextRun]) -> list[TextRun]:
+    """`pieces` without the spaces that `str.strip` takes from their joined text."""
+    text = "".join(piece.text for piece in pieces)
+    stripped = text.strip()
+    start = text.find(stripped) if stripped else 0
+    return slice_pieces(pieces, start, start + len(stripped))
+
+
+def write_script_pieces(run: Run, pieces: Sequence[TextRun]) -> None:
+    """Write `pieces` in place of a written run, one run each, in its formatting.
+
+    The run must already show the pieces' joined text. Each piece gets a copy
+    of the run's formatting; a `ScriptRun` piece is raised or lowered.
+
+    Args:
+        run: The run that shows the whole text.
+        pieces: The runs to show instead.
+    """
+    element = run._r
+    for piece in pieces:
+        if not piece.text:
+            continue
+        copy = Run(deepcopy(element), run._parent)
+        copy.text = piece.text
+        if piece.superscript:
+            copy.font.superscript = True
+        elif piece.subscript:
+            copy.font.subscript = True
+        element.addprevious(copy._r)
+    element.getparent().remove(element)
 
 
 def setup_letter_styles(doc) -> None:
@@ -343,17 +420,35 @@ def render_office_opening(doc, metadata: DocumentMetadata) -> bool:
                     keep_next=True,
                     style_name="Office Metadata",
                 )
-        add_text(
-            doc, "제목\t" + metadata.title, bold=True, keep_next=True, style_name="Office Subject"
+        pieces = script_pieces(metadata.display_runs.get("title"))
+        subject = add_text(
+            doc,
+            "제목\t" + ("".join(piece.text for piece in pieces) if pieces else metadata.title),
+            bold=True,
+            keep_next=True,
+            style_name="Office Subject",
         )
+        if pieces:
+            write_script_pieces(subject.runs[0], [TextRun(text="제목\t"), *pieces])
         return True
-    title = add_text(doc, metadata.title, bold=True, keep_next=True)
+    pieces = script_pieces(metadata.display_runs.get("title"))
+    title_text = "".join(piece.text for piece in pieces) if pieces else metadata.title
+    title = add_text(doc, title_text, bold=True, keep_next=True)
     title.style = doc.styles["Title"]
     title.runs[0].font.size = STYLE.H1_SIZE
+    if pieces:
+        write_script_pieces(title.runs[0], pieces)
     title.paragraph_format.space_before = Pt(12)
     title.paragraph_format.space_after = Pt(12)
     if name == "ib-report" and metadata.subtitle.strip():
-        add_text(doc, metadata.subtitle, keep_next=True)
+        pieces = script_pieces(metadata.display_runs.get("subtitle"))
+        subtitle = add_text(
+            doc,
+            "".join(piece.text for piece in pieces) if pieces else metadata.subtitle,
+            keep_next=True,
+        )
+        if pieces:
+            write_script_pieces(subtitle.runs[0], pieces)
     rows = []
     for label, value in [
         ("작성일", extra.get("date")),

@@ -142,6 +142,7 @@ from ib_render_fonts import FontPolicy as FontPolicy
 from ib_render_fonts import FontStyler as FontStyler
 from ib_render_footnotes import FootnoteRenderer as FootnoteRenderer
 from ib_render_footnotes import NativeFootnotesPart as NativeFootnotesPart
+from ib_render_footnotes import collect_script_runs
 from ib_render_footnotes import rebase_local_links as rebase_local_links
 from ib_render_media import ChartRenderer as ChartRenderer
 from ib_render_media import ImageRenderer as ImageRenderer
@@ -189,9 +190,13 @@ from office_layout import (
     letter_partial_table_row,
     render_office_closing,
     render_office_opening,
+    script_pieces,
     setup_korean_language,
     setup_korean_spacing,
     setup_letter_styles,
+    slice_pieces,
+    strip_pieces,
+    write_script_pieces,
 )
 from ooxml_order import insert_ordered
 from render_styles import STYLE, collect_raster_font_diagnostics, use_style
@@ -246,9 +251,25 @@ class CoverRenderer:
         self.doc = doc
 
     def render(self, metadata):
-        """Render upgraded professional IB cover page."""
-        title = (metadata.title or "IB Report").strip()
-        subtitle = metadata.subtitle.strip()
+        """Render upgraded professional IB cover page.
+
+        A title read from a heading with an HTML `<sup>`/`<sub>` pair is written
+        from its runs (`script_pieces`); any other title is plain text.
+        """
+        pieces = script_pieces(metadata.display_runs.get("title"))
+        title = (
+            "".join(piece.text for piece in pieces) if pieces else (metadata.title or "IB Report")
+        ).strip()
+        if pieces:
+            pieces = strip_pieces(pieces)
+        subtitle_pieces = script_pieces(metadata.display_runs.get("subtitle"))
+        if subtitle_pieces:
+            subtitle_pieces = strip_pieces(subtitle_pieces)
+        subtitle = (
+            "".join(piece.text for piece in subtitle_pieces)
+            if subtitle_pieces
+            else metadata.subtitle.strip()
+        )
         ticker = metadata.ticker.strip()
         sector = metadata.sector.strip()
         analyst = metadata.analyst.strip()
@@ -331,6 +352,9 @@ class CoverRenderer:
             bold=True,
             color=STYLE.NAVY,
         )
+        if pieces:
+            start = title.find(cover_title)
+            write_script_pieces(title_run, slice_pieces(pieces, start, start + len(cover_title)))
 
         # Subtitle
         if subtitle:
@@ -344,6 +368,8 @@ class CoverRenderer:
                 italic=True,
                 color=STYLE.DARK_GRAY,
             )
+            if subtitle_pieces:
+                write_script_pieces(subtitle_run, subtitle_pieces)
 
         self._add_spacer(2)
         self._add_horizontal_rule(STYLE.GRAY_BORDER_HEX, "6")
@@ -850,6 +876,7 @@ class IBDocumentRenderer:
             use_style(style_values),
             collect_raster_font_diagnostics() as font_warnings,
             collect_term_runs(resolved.term_tags) as term_runs,
+            collect_script_runs(),
             use_caption_numbers(self._caption_numbers(model)) as caption_numbers,
             TextParser.reference_scope(reference_scope(caption_numbers)),
         ):
