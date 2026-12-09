@@ -53,6 +53,7 @@ from zipfile import BadZipFile, ZipFile
 from docx import Document
 from docx.document import Document as DocxDocument
 from docx.enum.style import WD_STYLE_TYPE
+from docx.opc.constants import CONTENT_TYPE as CT
 from docx.opc.constants import RELATIONSHIP_TYPE as RT
 from docx.oxml.ns import qn
 from docx.parts.numbering import NumberingPart
@@ -61,6 +62,7 @@ from docx.text.paragraph import Paragraph
 from lxml import etree
 
 from numeric_checks import CHECKS_PROPERTY, checks_from_json, evaluate_checks
+from render_styles import IBStyle
 from term_variables import TERM_PROPERTY_PREFIX, TERM_TAG_PREFIX
 
 logger = logging.getLogger(__name__)
@@ -783,6 +785,239 @@ def _numbering_issues(doc: DocxDocument) -> list[str]:
                 if issue not in issues:
                     issues.append(issue)
     return issues
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# UNRESOLVED MARKERS (hangeul-gosu review H1)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# What an author leaves for a condition still to be confirmed: the authoring
+# skill's `[확인 필요: 항목]` (also `[항목 확인 필요]`), a bracket that ends in
+# `확인` (`[발행처 확인]`), and a run of two or more `○` (`○○ 영역`).
+_UNRESOLVED_MARKER_RE = re.compile(r"\[[^\[\]\n]*?확인\s*필요[^\[\]\n]*\]|\[[^\[\]\n]*확인\]|○{2,}")
+# The renderer's hidden bookmark in the first paragraph of every code panel
+# (`IBDocumentRenderer._SEMANTIC_BOOKMARK_PREFIX` + `ElementType.CODE_BLOCK`).
+_CODE_BLOCK_BOOKMARK_PREFIX = "_ibrep_CODE_BLOCK_"
+# Characters of text shown on each side of a marker in its context.
+_MARKER_CONTEXT_CHARS = 30
+_MARKER_PARTS = {
+    CT.WML_FOOTNOTES: "footnotes",
+    CT.WML_ENDNOTES: "endnotes",
+    CT.WML_HEADER: "header",
+    CT.WML_FOOTER: "footer",
+}
+_OFF_VALUES = frozenset({"0", "false", "off"})
+
+
+def unresolved_markers(doc: DocxDocument) -> list[dict[str, str | None]]:
+    """List the unresolved markers a reader sees in a document (review H1).
+
+    The text is read as Word shows it, so a marker written with escapes or
+    split by emphasis is listed as it reads (owner decision, 2026-12-09).
+    Code is not read: code panels (by the renderer's bookmark) and inline code,
+    which is a run in the code font: the font of the first code panel, else
+    the default style's (a theme can change it). Where a style of the document
+    uses the code font, code does not look different from text and every run
+    is read. A marker whose first or last character is code is not listed. Field instructions, the table of contents
+    (whose entries repeat the headings), hidden, deleted or moved-away text,
+    the unread branch of `mc:AlternateContent` and text inside pictures and
+    alt text are not read either. Markers in headers and footers are listed
+    once for the same text, however many sections repeat them.
+
+    Args:
+        doc: Open document to read without modifying it.
+
+    Returns:
+        One entry per marker in the order main body, notes, headers and
+        footers: the marker as shown, its part, the last heading before it in
+        the main body (or None) and up to 30 characters of text on each side.
+    """
+    code_font: str | None = _code_panel_font(doc.element.body) or IBStyle.CODE_FONT
+    if any(
+        fonts.get(qn("w:ascii")) == code_font for fonts in doc.styles.element.iter(qn("w:rFonts"))
+    ):
+        code_font = None
+    styles = _StyleLookup(doc)
+    found: list[dict[str, str | None]] = []
+    heading: str | None = None
+    for paragraph, text, code in _visible_paragraphs(doc.element.body, code_font):
+        style = styles.paragraph_style(Paragraph(paragraph, doc))
+        if style is not None and style.name.startswith("Heading "):
+            heading = " ".join(text.replace("\ufffc", "").split()) or heading
+        found.extend(_markers_in(text, code, "body", heading))
+    parts = sorted(
+        (
+            (list(_MARKER_PARTS).index(part.content_type), str(part.partname), part)
+            for part in doc.part.package.parts
+            if part.content_type in _MARKER_PARTS
+        ),
+        key=lambda item: (item[0], item[1]),
+    )
+    for _, _, part in parts:
+        root = getattr(part, "element", None)
+        if root is None:
+            root = _parse_xml_part(part.blob)
+            if root is None:
+                continue
+        label = _MARKER_PARTS[part.content_type]
+        for _, text, code in _visible_paragraphs(root, code_font):
+            for marker in _markers_in(text, code, label, None):
+                if label in ("header", "footer") and marker in found:
+                    continue
+                found.append(marker)
+    return found
+
+
+def _visible_paragraphs(root: Any, code_font: str | None) -> list[tuple[Any, str, list[bool]]]:
+    """Each paragraph's visible text in document order, and which characters are code.
+
+    Run content is decoded as the term audit decodes it (`_run_content_text`).
+    A complex field's instruction is not shown, nor the result of a table of
+    contents; the field state carries across paragraphs, as a TOC result does.
+
+    Args:
+        root: The root element of the part (or the main body).
+        code_font: The font that marks inline code, or None when it does not.
+
+    Returns:
+        The paragraph element, its visible text and one code flag per character.
+    """
+    code_panels = set(_code_panels(root))
+    paragraphs: dict[Any, list[tuple[str, bool]]] = {}
+    stack: list[dict[str, Any]] = []
+    for node in root.iter():
+        tag = node.tag
+        if tag == _W + "p":
+            paragraphs.setdefault(node, [])
+        elif tag == _W + "fldChar":
+            kind = node.get(qn("w:fldCharType"))
+            if kind == "begin":
+                stack.append({"code": [], "shown": False, "toc": False})
+            elif kind == "separate" and stack:
+                stack[-1]["shown"] = True
+                stack[-1]["toc"] = _is_toc("".join(stack[-1]["code"]))
+            elif kind == "end" and stack:
+                stack.pop()
+        elif tag == _W + "instrText" and stack and not stack[-1]["shown"]:
+            stack[-1]["code"].append(node.text or "")
+        if tag not in _RUN_CONTENT_TAG_SET:
+            continue
+        if not all(state["shown"] and not state["toc"] for state in stack):
+            continue
+        place = _shown_place(node, code_panels)
+        if place is None:
+            continue
+        paragraph, run = place
+        font = run.find(qn("w:rPr") + "/" + qn("w:rFonts")) if run is not None else None
+        is_code = (
+            code_font is not None and font is not None and font.get(qn("w:ascii")) == code_font
+        )
+        paragraphs.setdefault(paragraph, []).append((_run_content_text(node), is_code))
+    result = []
+    for paragraph, pieces in paragraphs.items():
+        text = ""
+        code: list[bool] = []
+        for piece, is_code in pieces:
+            piece = _visible(piece)
+            text += piece
+            code.extend([is_code] * len(piece))
+        result.append((paragraph, text, code))
+    return result
+
+
+def _code_panels(root: Any) -> list[Any]:
+    """The tables the renderer drew as code panels, in document order."""
+    panels = []
+    for mark in root.iter(qn("w:bookmarkStart")):
+        if (mark.get(qn("w:name")) or "").startswith(_CODE_BLOCK_BOOKMARK_PREFIX):
+            table = next(mark.iterancestors(qn("w:tbl")), None)
+            if table is not None and table not in panels:
+                panels.append(table)
+    return panels
+
+
+def _code_panel_font(root: Any) -> str | None:
+    """The font of the first run of the first code panel that names one."""
+    for panel in _code_panels(root):
+        for fonts in panel.iter(qn("w:rFonts")):
+            font = fonts.get(qn("w:ascii"))
+            if isinstance(font, str) and font:
+                return font
+    return None
+
+
+def _is_toc(instruction: str) -> bool:
+    """Whether a field instruction makes a table of contents."""
+    words = instruction.split()
+    return bool(words) and words[0].upper() == "TOC"
+
+
+def _shown_place(node: Any, code_panels: set[Any]) -> tuple[Any, Any] | None:
+    """The paragraph and run of shown run content, or None when it is not read.
+
+    Args:
+        node: A run-content element.
+        code_panels: Tables the renderer drew as code panels.
+
+    Returns:
+        The nearest paragraph and run, or None for content in a code panel, a
+        hidden run, deleted or moved-away content, the unread branch of
+        `mc:AlternateContent` or the result of a simple TOC field.
+    """
+    paragraph = run = None
+    for ancestor in node.iterancestors():
+        tag = ancestor.tag
+        if ancestor in code_panels or tag in _REMOVED_CONTENT or _unread_branch(ancestor):
+            return None
+        if tag == _W + "fldSimple" and _is_toc(ancestor.get(qn("w:instr")) or ""):
+            return None
+        if tag == _W + "r" and run is None and paragraph is None:
+            run = ancestor
+            hidden = ancestor.find(qn("w:rPr") + "/" + qn("w:vanish"))
+            if hidden is not None and hidden.get(qn("w:val"), "true") not in _OFF_VALUES:
+                return None
+        elif tag == _W + "p" and paragraph is None:
+            paragraph = ancestor
+    return None if paragraph is None else (paragraph, run)
+
+
+def _markers_in(
+    text: str, code: list[bool], part: str, heading: str | None
+) -> list[dict[str, str | None]]:
+    """The unresolved markers of one paragraph's visible text.
+
+    Args:
+        text: The paragraph's visible text.
+        code: One code flag per character of `text`.
+        part: Where the paragraph stands (`body`, `footnotes`, `header`, ...).
+        heading: The last heading before it in the main body, if any.
+
+    Returns:
+        One entry per marker whose first and last characters are not code.
+    """
+    markers: list[dict[str, str | None]] = []
+    for match in _UNRESOLVED_MARKER_RE.finditer(text):
+        start, end = match.span()
+        if code[start] or code[end - 1]:
+            continue
+        before = text[max(0, start - _MARKER_CONTEXT_CHARS) : start]
+        after = text[end : end + _MARKER_CONTEXT_CHARS]
+        context = (
+            ("…" if start > _MARKER_CONTEXT_CHARS else "")
+            + before
+            + match.group()
+            + after
+            + ("…" if end + _MARKER_CONTEXT_CHARS < len(text) else "")
+        )
+        markers.append(
+            {
+                "marker": match.group(),
+                "part": part,
+                "heading": heading,
+                "context": " ".join(context.replace("\ufffc", "").split()),
+            }
+        )
+    return markers
 
 
 def audit_file(path: str) -> DocumentAudit:

@@ -27,7 +27,7 @@ uv run --no-project --python 3.12 python "/absolute/plugin/scripts/plugin_runtim
 2. For substantive authoring create `source-ledger.md` with each material value/claim, exact source filename and page/section/cell, and status: provided, derived, unresolved or conflicting. Record derivations with inputs/formula. Preserve source units, precision, names, dates and brackets. A provided value is not an approved deal. Do not require a new ledger for trivial conversion of complete Markdown.
 3. Before drafting, put source-provided repeated terms in `known-terms.json`, a flat mapping of keys to exact single-line string values, e.g. `{"amount":"300억원"}`. Do not rebuild this baseline from generated Markdown just to pass a comparison. Set these keys in frontmatter `terms:` and use `{{key}}` at their occurrences. Compare other claims against sources separately: this check only covers declared terms.
 4. Draft `draft.md` with supported profile YAML. Use supplied institution house wording. Copy the needed assets into the job folder as described below. Fictional examples must not supply missing real-deal covenants, fees or approvals.
-5. Show unknown optional conditions as `[확인 필요: 항목]`, and create `questions.md` for unresolved conditions. Ask only for information that materially blocks faithful work while continuing independent parts. Missing required institution wording blocks a finished term sheet: deliver an incomplete draft and the precise blocker, not invented house text.
+5. Show unknown optional conditions as `[확인 필요: 항목]`, and create `questions.md` for unresolved conditions. The runner lists every `[확인 필요: …]`, `[… 확인]` and `○○` it reads in the rendered document under `unresolved_markers`, with the heading before it and its context. Ask only for information that materially blocks faithful work while continuing independent parts. Missing required institution wording blocks a finished term sheet: deliver an incomplete draft and the precise blocker, not invented house text.
 
 Read PDF/DOCX/HWP sources with available host document tools or external readers within the user's task, retaining source references and extraction uncertainty. This plugin does not supply or restore Word-to-Markdown conversion.
 
@@ -52,7 +52,7 @@ Make at most two diagnostic-driven authoring repairs (`render-02`, `render-03`),
 After authoring, perform a distinct review pass against the source. Report separately:
 
 - **Content/source review:** scope of compared facts, missing conditions and conflicts; exact term comparison is not complete factual verification.
-- **Engine/structure review:** strict render and structural audit, including unresolved warnings; numeric checks only assess declared formulas.
+- **Engine/structure review:** strict render and structural audit, including unresolved warnings; numeric checks only assess declared formulas. Report each entry of `unresolved_markers`; a document with any is a draft with unresolved conditions, whatever `ok` says.
 - **Visual review:** `not_performed` unless actual rendered pages were inspected. When performed, record source/output hashes, actual/expected pages and renderer/Word version; inspect every page against that evidence. XML inspection is not page inspection.
 
 Return actual generated DOCX and editable MD paths, evidence JSON, ledger and questions when used. Distinguish review drafts from documents with unresolved conditions. Do not claim financial/legal validity or visual correctness from engine success. Stay within the requested document task; sending or publishing is a separate action.

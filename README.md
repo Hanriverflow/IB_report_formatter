@@ -629,6 +629,8 @@ Only Markdown input and DOCX output are built in. Models live in `document_model
 
 Audit `warnings` distinguish Normal-style pagination constraints from structural `issues`. `pagination_marked_paragraphs` counts effective keep-lines/keep-next/page-break-before settings, including table paragraphs and inherited styles; it is not a bullet count. Word may show these as **nonprinting black squares** when formatting marks are visible. Keep necessary heading pagination controls; do not strip every flag or silently change the user's Word display settings. `visual_review: not_performed` means that structural inspection did not review rendered pages.
 
+The plugin runner's `result.json` also lists `unresolved_markers`: every `[확인 필요: …]`, `[… 확인]` and `○○` a reader sees in the rendered document (body, notes, headers and footers; not code, the table of contents or text inside pictures), with the heading before it and its context. A document with any is a draft with unresolved conditions; the list never changes `ok`.
+
 ```sh
 uv sync --extra dev
 uv run pytest tests/

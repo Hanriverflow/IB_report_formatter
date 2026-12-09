@@ -38,6 +38,10 @@ Whole-project audit of 2026-11-15: defects found by reading every module, each r
 - Table `schedule`: a stated `average_life` with repayments that add up to zero is reported as not workable. The last-balance check judges the balance carried over blank cells, so a complete schedule whose last balance cell is blank is no longer rejected; one that does not reach zero is still reported, by the message that its repayments do not add up to the principal.
 - `docx-audit` compares tabs, line breaks, symbols and objects when it checks a cross-reference's cached text against its target; a stale reference that differed only in those was missed.
 
+### Unresolved markers in the runner's result (hangeul-gosu review H1)
+- `scripts/agent_render.py` (and the plugin's `render`) adds `unresolved_markers` to `result.json`: every `[확인 필요: …]` (also `[… 확인 필요]`), `[… 확인]` and run of two or more `○` a reader sees in the rendered document, with its part (`body`, `footnotes`, `endnotes`, `header`, `footer`), the last heading before it and up to 30 characters of text on each side. It never changes `ok`, the status or the document; `docx-audit`'s own report is unchanged.
+- The text is read as Word shows it (owner decision 2026-12-09): an escaped `\[확인 필요: …\]` and a marker split by emphasis are listed as they read. Code panels, inline code (runs in the code font, unless a style of the document uses that font), field instructions, the table of contents, hidden, deleted and moved-away text, alt text and text inside pictures are not read. A marker repeated in the headers or footers of several sections is listed once.
+
 ### Formatter (`md-format`, `--format`)
 - A generated major heading no longer leaves the first digit of its number behind (`1. Overview` became `1` and `## 1. Overview`).
 - Light formatting (more than 20 line breaks) leaves YAML frontmatter and fenced code unchanged; it used to add a space after colons inside them.

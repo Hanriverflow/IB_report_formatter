@@ -570,6 +570,8 @@ model = parse_markdown_file(
 
 검은 사각형이 보이면 실제 글머리표인지, Word의 **인쇄되지 않는 문단 페이지 제어 표시**인지 먼저 구별하십시오. `docx-audit`의 `pagination_marked_paragraphs`는 표 안의 문단과 스타일 상속까지 고려한 keep-lines/keep-next/page-break-before 문단 개수이며, 글머리표 개수가 아닙니다. `warnings`는 Normal의 과도한 페이지 묶음을 경고하고 `issues`는 구조 오류를 보고합니다. 필요한 제목 제어까지 일괄 제거하거나 사용자의 Word 표시 설정을 임의 변경하지 않습니다. `visual_review: not_performed`는 페이지를 눈으로 확인하지 않았다는 뜻입니다.
 
+플러그인 실행기의 `result.json`에는 `unresolved_markers`도 있습니다. 렌더한 문서에서 읽는 사람에게 보이는 `[확인 필요: …]`, `[… 확인]`, `○○`를 모두(본문, 각주, 머리글, 바닥글. 코드, 목차, 그림 속 글은 빼고) 앞의 제목과 앞뒤 글과 함께 나열합니다. 하나라도 있으면 미해결 조건이 남은 초안입니다. 이 목록은 `ok`를 바꾸지 않습니다.
+
 아래 사항은 별도 확인 또는 후속 개발 대상입니다.
 
 - 완전한 CommonMark/GFM·복잡한 중첩 문법·임의 HTML 지원

@@ -7,6 +7,12 @@ Changelog (Codex workflow):
 Changelog (render warnings):
     - `render_warnings` lists the renderer's warnings that never reject a
       document (an image without a description, a split negative amount).
+
+Changelog (unresolved markers, hangeul-gosu review H1):
+    - `unresolved_markers` lists every `[확인 필요: …]`, `[… 확인]` and `○○`
+      a reader sees in the rendered document, with its part, the heading
+      before it and its context (`docx_audit.unresolved_markers`). It never
+      changes `ok` or the document.
 """
 
 import argparse
@@ -86,7 +92,7 @@ def render_document(
     Returns:
         JSON-compatible evidence; ``ok`` covers strict rendering and structural
         issues only, not factual completeness, financial validity or page layout.
-        ``render_warnings`` never changes ``ok``.
+        ``render_warnings`` and ``unresolved_markers`` never change ``ok``.
         Audit failures retain generated files for diagnosis; input, term and
         strict-render failures produce no DOCX.
     """
@@ -100,6 +106,7 @@ def render_document(
         "profile": profile,
         "audit": None,
         "render_warnings": [],
+        "unresolved_markers": [],
         "visual_review": "not_performed",
         "expected_terms": {
             "status": "not_requested",
@@ -183,11 +190,17 @@ def render_document(
             result["stage"] = "audit"
             from docx import Document
 
-            from docx_audit import audit_to_dict, inspect_document, inspect_terms
+            from docx_audit import (
+                audit_to_dict,
+                inspect_document,
+                inspect_terms,
+                unresolved_markers,
+            )
 
             document = Document(str(saved))
             audit = inspect_document(document)
             result["audit"] = audit_to_dict(audit, inspect_terms(document))
+            result["unresolved_markers"] = unresolved_markers(document)
             if audit.issues:
                 result["diagnostics"].extend(
                     {"code": "structural_issue", "message": message} for message in audit.issues
