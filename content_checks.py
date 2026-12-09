@@ -10,6 +10,9 @@ Changelog (unresolved markers, hangeul-gosu review H1):
       a reader sees (moved here from `docx_audit`). A footnote referenced
       again (a `NOTEREF` result) now reads as a note mark (U+FFFC), like its
       first reference, so its number is no longer in `marker` or `context`.
+    - All three checks read decomposed Hangul (conjoining jamo) composed, as
+      Word draws it; a marker in full-width brackets counts, and a bracket
+      is read only when it closes (linear time).
 
 Changelog (office-letter notation and defined names, hangeul-gosu review H3, H4):
     - `office_notation` lists dates, times, amounts and attachment lines of an
@@ -20,7 +23,8 @@ Changelog (office-letter notation and defined names, hangeul-gosu review H3, H4)
       `(이하 “X”)` defined a short name for it.
     - Both read the shown text without footnote marks (a note's later
       references, `NOTEREF` results, too), pictures and the characters Word
-      shows as nothing (zero-width spaces and joiners), and run in time linear
+      shows as nothing (zero-width spaces and joiners, direction marks), fold
+      digits and full-width marks to ASCII, and run in time linear
       in the text: a run's properties are read once, possessive runs, each
       definition reads only the text after the previous one, and reuses are
       found through one tree of the names' characters, no name longer than 60
@@ -28,6 +32,7 @@ Changelog (office-letter notation and defined names, hangeul-gosu review H3, H4)
 """
 
 import bisect
+import itertools
 import re
 import unicodedata
 from collections.abc import Iterator
@@ -63,7 +68,14 @@ _OFF_VALUES = frozenset({"0", "false", "off"})
 _OBJECT = "￼"
 # Characters Word shows as nothing (zero-width space, joiners, word joiner,
 # byte order mark, direction marks): H3 and H4 read the text without them.
-_ZERO_WIDTH = frozenset("\u200b\u200c\u200d\u2060\ufeff\u200e\u200f")
+_ZERO_WIDTH = frozenset(
+    "\u200b\u200c\u200d\u2060\ufeff\u200e\u200f\u061c\u180e"
+    "\u202a\u202b\u202c\u202d\u202e\u2061\u2062\u2063\u2064\u2066\u2067\u2068\u2069"
+)
+
+# Conjoining Hangul jamo, with the syllable before them that a final
+# consonant joins (`가` + `ᆨ` is `각`).
+_JAMO_RE = re.compile("[가-힣]?[\u1100-\u11ff\ua960-\ua97f\ud7b0-\ud7ff]+")
 
 Finding = dict[str, str | None]
 
@@ -186,8 +198,14 @@ def _visible_paragraphs(root: Any, code_font: str | None) -> list[tuple[Any, str
     for paragraph, pieces in paragraphs.items():
         texts: list[str] = []
         code: list[bool] = []
-        for piece, is_code in pieces:
-            piece = _visible(piece)
+        # Word draws decomposed Hangul (`ᄀ`+`ᅡ`, from macOS or PDF text) as
+        # the syllable it reads as, also across runs, so conjoining jamo are
+        # read composed: each stretch of code or of other text at once. Other
+        # characters stay as written (a compatibility ideograph is not NFC).
+        for is_code, group in itertools.groupby(pieces, key=lambda item: item[1]):
+            piece = "".join(_visible(text) for text, _ in group)
+            if _JAMO_RE.search(piece):
+                piece = _JAMO_RE.sub(lambda jamo: unicodedata.normalize("NFC", jamo.group()), piece)
             texts.append(piece)
             code.extend([is_code] * len(piece))
         result.append((paragraph, "".join(texts), code))
@@ -304,8 +322,11 @@ def _touches_code(code: list[bool], start: int, end: int) -> bool:
 
 # What an author leaves for a condition still to be confirmed: the authoring
 # skill's `[확인 필요: 항목]` (also `[항목 확인 필요]`), a bracket that ends in
-# `확인` (`[발행처 확인]`), and a run of two or more `○` (`○○ 영역`).
-_UNRESOLVED_MARKER_RE = re.compile(r"\[[^\[\]\n]*?확인\s*필요[^\[\]\n]*\]|\[[^\[\]\n]*확인\]|○{2,}")
+# `확인` (`[발행처 확인]`), and a run of two or more `○` (`○○ 영역`). A bracket
+# is read only when it closes, so an unclosed one is read once.
+_UNRESOLVED_MARKER_RE = re.compile(
+    r"\[(?=[^\[\]\n]*+\])(?:[^\[\]\n]*?확인\s*필요[^\[\]\n]*+\]|[^\[\]\n]*확인\])|○{2,}"
+)
 _MARKER_PARTS = {
     CT.WML_FOOTNOTES: "footnotes",
     CT.WML_ENDNOTES: "endnotes",
@@ -318,7 +339,9 @@ def unresolved_markers(doc: DocxDocument) -> list[Finding]:
     """List the unresolved markers a reader sees in a document (review H1).
 
     The text is read as Word shows it, so a marker written with escapes or
-    split by emphasis is listed as it reads (owner decision, 2026-12-09).
+    split by emphasis is listed as it reads (owner decision, 2026-12-09), as
+    is one in full-width brackets (`［확인 필요: …］`), given as shown.
+    Decomposed Hangul is read composed (`_visible_paragraphs`).
     Code is not read: code panels (by the renderer's bookmark) and inline code
     (`_code_font`). A marker whose first or last character is code is not
     listed. Field instructions, the table of contents (whose entries repeat
@@ -375,13 +398,15 @@ def _markers_in(text: str, code: list[bool], part: str, heading: str | None) -> 
         One entry per marker whose first and last characters are not code.
     """
     markers: list[Finding] = []
-    for match in _UNRESOLVED_MARKER_RE.finditer(text):
+    # Full-width brackets read as ASCII (`［확인 필요: 기준금리］`); the fold
+    # keeps the length, and the marker is given as shown.
+    for match in _UNRESOLVED_MARKER_RE.finditer(text.translate(_DIGITS)):
         start, end = match.span()
         if _touches_code(code, start, end):
             continue
         markers.append(
             {
-                "marker": match.group(),
+                "marker": text[start:end],
                 "part": part,
                 "heading": heading,
                 "context": _context(text, start, end),
@@ -409,16 +434,6 @@ def _markers_in(text: str, code: list[bool], part: str, heading: str | None) -> 
 _DATE_PARTICLES = (
     r"(?:까지|부터|부로|에서|에|의|은|는|으로|로|와|과|자|이후|이전|이내|이|가|을|를|도"
     r"|중|말|초|경|께|쯤|현재|기준)+(?![가-힣])"
-)
-# A list or range of counted numbers after it makes it no date either: the
-# next number is larger and its counter ends the word or takes a particle
-# (`2026. 3·4분기`, `2027. 1~2주차`, `2026. 1, 2학기`, `2026. 2·3차년도`; not
-# `2026. 12. 10, 2차` or `2026. 12. 10, 2회의실`). `_numeric_date` checks it.
-_COUNTED_LIST_RE = re.compile(
-    r"\s*+[·・~∼～〜,\-–]\s*+(?P<number>\d{1,2})\s*+"
-    r"(?:분기|반기|주차|회차|차년도|년차|주|학기|차|기|회|Q)(?![A-Za-z])(?:(?![가-힣])|"
-    + _DATE_PARTICLES
-    + r")"
 )
 
 
@@ -492,15 +507,31 @@ _WORD_END = (
     + _COPULA
     + r")(?![가-힣]))"
 )
+# A list or range of counted numbers after the last number of a date makes
+# it no date either: the next number is larger and its counter, perhaps with
+# `분`, `별` or `용`, ends the word or takes a particle or the copula
+# (`2026. 3·4분기`, `2027. 1~2주차`, `2026. 1, 2학기`, `2026. 2·3차년도인 경우`,
+# `2026. 3·4분기별`; not `2026. 12. 10, 2차` or `2026. 12. 10, 2회의실`).
+# `_numeric_date` checks it.
+_COUNTED_LIST_RE = re.compile(
+    r"\s*+[·・~∼～〜,\-–]\s*+(?P<number>\d{1,2})\s*+"
+    r"(?:분기|반기|주차|회차|차년도|년차|주|학기|차|기|회|Q)(?![A-Za-z])(?:분|별|용)?(?:"
+    + _DATE_PARTICLES
+    + r"|엔(?![가-힣])|"
+    + _WORD_END
+    + r")"
+)
 # `오후 3시`, `오후 3시 30분`, `오후 3시 반` and `PM 3:30`. `시` follows the
 # hour directly, or after a space as a word of its own (`오후 2 시에`; `PM10
 # 시료` is no time); `반` is half past unless Hangul other than a particle,
 # the copula or their endings follows (`반드시`, `반입 예정` are other words).
 _HALF_HOUR = r"\s*(?P<half_hour>반)" + _WORD_END
-# Morning and afternoon: `AM`, `PM`, `a.m.`, `P.M.`, `P.M`, `p. m.`.
+# Morning and afternoon: `AM`, `PM`, `a.m.`, `P.M.`, `P.M`, `p. m.`. Run
+# straight into two digits or a decimal it is fine dust (`PM10 시도`, `PM2.5`).
 _HALF_LATIN = r"AM|PM|am|pm|[AaPp]\.\s?[Mm]\.?"
 _HALF_DAY_TIME_RE = re.compile(
-    r"(?<![가-힣A-Za-z])(?P<half>오전|오후|" + _HALF_LATIN + r")\s*(?P<hour>\d{1,2})"
+    r"(?<![가-힣A-Za-z])(?P<half>오전|오후|(?:" + _HALF_LATIN + r")(?!\d\d(?![:\d])|\d\.\d))"
+    r"\s*(?P<hour>\d{1,2})"
     r"(?:(?:시|\s+시" + _WORD_END + r")(?:\s*(?P<minute>\d{1,2})\s*분|" + _HALF_HOUR + r")?(?!간)"
     r"|:(?P<colon_minute>\d{2})(?!\d))"
 )
@@ -584,8 +615,9 @@ def office_notation(doc: DocxDocument) -> list[Finding]:
     Read the main body as Word shows it without footnote marks, pictures and
     zero-width characters (`unresolved_markers` describes what is not read);
     text whose first or last character is code is skipped. A decimal digit of
-    any script reads as its ASCII digit (`２０２６.３.２.` → `2026. 3. 2.`). The
-    runner calls this for the `office-letter` profile only.
+    any script reads as its ASCII digit, and a full-width mark as its ASCII
+    mark (`２０２６．３．２．` → `2026. 3. 2.`). The runner calls this for the
+    `office-letter` profile only.
 
     Args:
         doc: Open document to read without modifying it.
@@ -635,13 +667,18 @@ def office_notation(doc: DocxDocument) -> list[Finding]:
 
 
 class _DigitFold(dict[int, int]):
-    """`str.translate` table that reads a decimal digit of any script as ASCII."""
+    """`str.translate` table that reads a decimal digit of any script as ASCII,
+    and a full-width form of an ASCII mark or letter as that character
+    (`２０２６．３．２．`, `９：００`, `（금오천원）`). The full-width tilde stays,
+    as a range's expected form keeps the tilde written."""
 
     def __missing__(self, code: int) -> int:
         character = chr(code)
         value = code
         if character.isdecimal() and not character.isascii():
             value = ord(str(unicodedata.decimal(character)))
+        elif 0xFF01 <= code <= 0xFF5D:
+            value = code - 0xFEE0
         self[code] = value
         return value
 
@@ -981,10 +1018,13 @@ def _hangul_amount(amount: int) -> str | None:
 # possessive, so text that almost matches is given up at once.
 _QUOTED = r"[“\"‘'「『][^“”\"‘’'「」『』()\n]{1,30}[”\"’'」』]"
 _UNMARKED = r"[^()\n“”\"‘’'「」『』]"
-# The text before `이하` may hold parentheses of its own (`주소: … 10(라마동), 이하`).
-_LEAD_PIECE = r"(?:" + _UNMARKED + r"|\(" + _UNMARKED + r"{0,30}+\))"
+# The text before `이하` may hold parentheses of its own, not nested (`주소: …
+# 10(라마동 123-45, 가나다타워 21층), 이하`); `_definitions` reads it only when
+# it is at most `_MAX_LEAD` characters long.
+_MAX_LEAD = 80
+_LEAD_PIECE = r"(?:" + _UNMARKED + r"|\(" + _UNMARKED + r"{0,80}+\))"
 _DEFINITION_RE = re.compile(
-    r"\(\s*+(?:" + _LEAD_PIECE + r"{0,80}?,\s*+)?이하\s*+,?\s*+"
+    r"\(\s*+(?P<before>" + _LEAD_PIECE + r"{0,80}?,\s*+)?이하\s*+,?\s*+"
     r"(?P<lead>" + _UNMARKED + r"{0,15}?(?:에서|하여)\s*+,?\s*+)?"
     r"(?P<shorts>" + _QUOTED + r"(?:\s*+(?:,|및|또는|혹은)\s*+" + _QUOTED + r")*+)"
     r"(?:\s*+(?:이?라고?|으?로)\s*+(?:(?P<verb>약칭|정의|통칭|총칭|지칭|칭)\s*+)?"
@@ -996,10 +1036,13 @@ _COLLECTIVE_RE = re.compile(r"총칭|통칭|개별|합하여|통틀어")
 _SHORT_RE = re.compile(r"[“\"‘'「『]([^“”\"‘’'「」『』()\n]{1,30})[”\"’'」』]")
 # The end of the sentence that holds a definition: a line break, or a period,
 # question or exclamation mark before a space, after neither a digit nor a
-# Latin abbreviation (`Co., Ltd. 및`, `L.P.`).
+# Latin abbreviation in any letter case (`Co., Ltd. 및`, `co., ltd.`, `Sdn. Bhd.`,
+# `L.P.`).
+_LATIN_ABBREVIATIONS = ("co", "ltd", "inc", "corp", "pte", "pty", "sdn", "bhd", "pvt", "llc", "plc")
 _SENTENCE_END_RE = re.compile(
-    r"\n|(?<!\d)(?<!Co)(?<!CO)(?<!Ltd)(?<!LTD)(?<!Inc)(?<!INC)(?<!Corp)(?<!CORP)(?<!Pte)"
-    r"(?<!PTE)(?<!Pty)(?<!PTY)(?<!\.[A-Za-z])[.?!](?=\s|$)"
+    r"\n|(?<!\d)"
+    + "".join(rf"(?<!\b(?i:{abbreviation}))" for abbreviation in _LATIN_ABBREVIATIONS)
+    + r"(?<!\.[A-Za-z])[.?!](?=\s|$)"
 )
 # What starts a long name: list glyphs and opening marks before its first word.
 _LEADING_MARKS_RE = re.compile(
@@ -1046,9 +1089,14 @@ _CLAUSE_ENDINGS = (
     "는데",
     "지만",
 )
-# A word of a date before a name (`2026년 12월 10일 라마바은행`) ends the
-# phrase before it, like a particle.
-_DATE_WORD_RE = re.compile(r"\d{1,4}(?:년|월|일)(?:자|부)?")
+# The last word of a date before a name (`2026년 12월 10일 라마바은행`) ends
+# the phrase before it, like a particle: a day after a month, or a month
+# after a year. A duration or a lone year (`90일 이상 연체채권`, `3년 만기
+# 회사채`, `2026년 제1회 사채`) and a dated document (`10일자 대출약정서`) are
+# part of the name.
+_DAY_WORD_RE = re.compile(r"\d{1,2}일")
+_MONTH_WORD_RE = re.compile(r"\d{1,2}월")
+_YEAR_WORD_RE = re.compile(r"(?:19|20)\d{2}년")
 # Connective verb forms (`본 약정에 따라 대출금`): the noun after them is
 # common, so they end the name like a particle.
 _CONNECTIVES = frozenset(
@@ -1144,6 +1192,24 @@ _ORGANISATION_LIKE_NOUNS = (
     "유가증권",
     "채무증권",
     "지분증권",
+    "유동화증권",
+    "어음증권",
+    "담보부증권",
+    "등록증권",
+    "결합증권",
+    "예탁증권",
+    "계약증권",
+    "채권은행",
+    "관리은행",
+    "결제은행",
+    "수납은행",
+    "예치은행",
+    "주관은행",
+    "참가은행",
+    "시중은행",
+    "지방은행",
+    "중앙은행",
+    "외국은행",
     "수탁은행",
     "거래은행",
     "지급은행",
@@ -1213,7 +1279,7 @@ _LEGAL_FORMS = frozenset(
     }
 )
 # An article or clause title before a name (`제2조(차주) 가나다물산 주식회사`).
-_ARTICLE_TITLE_RE = re.compile(r"(?:제\d+)?(?:조|항|호|관|장|절|편)(?:의\d+)?\([^()]+\)")
+_ARTICLE_TITLE_RE = re.compile(r"(?:제[\d○]+)?(?:조|항|호|관|장|절|편)(?:의[\d○]+)?\([^()]+\)")
 _MAX_NAME_WORDS = 6
 # The most characters a long name may have, spaces not counted; it bounds
 # how far a reuse is read from each place.
@@ -1243,18 +1309,21 @@ def abbreviation_reuse(doc: DocxDocument) -> list[Finding]:
     A long name delimited by quotation marks or 「」 right before `(이하 …)`
     is the text inside them (`「자본시장과 금융투자업에 관한 법률」`). Otherwise
     it is the words right before `(이하 …)`, back to the start of the line, a
-    closing mark, an article title (`제2조(차주)`), a quoted term
+    closing mark, an article title (`제2조(차주)`, `제○○조(대주)`), a quoted term
     (`“시공사”란`), a list glyph or the word before them that ends with a
-    particle or is a connective (`따라`), a date word (`10일`), a word such as
-    `즉` or `다만`, or a clause comma (`이 경우,`, `지급하고,`); a Latin word
+    particle or is a connective (`따라`), the last word of a date (`12월
+    10일`; a duration such as `90일` and a dated document's `10일자` belong
+    to the name), a word such as `즉` or `다만`, or a clause comma (`이 경우,`,
+    `지급하고,`); a Latin word
     or words in parentheses belong to a Latin name (`Holdings (Hong Kong)
     Limited`), as do the period and comma of `ABC Co., Ltd.`. Right after
     another definition only a joining word (`와`, `과`, `및`, `또는`, a comma)
     starts a name for certain; after any other particle (`(이하 “위탁자”)는`)
     the name reads as after a particle, and without one (`(이하 “X”) 소유
     토지`) none is read. A one-word name after a particle, stop word,
-    connective, date word or clause comma must name an organisation (it ends
-    in `은행`, `증권`, `캐피탈`, …, and is no common noun such as `수익증권`):
+    connective, date or clause comma must name an organisation (it ends in
+    `은행`, `증권`, `캐피탈`, …, and is no common noun such as `수익증권` or
+    `자금관리은행`):
     `다음 각 호의 금액` is no name. No name is read when a conjunction stands
     before it (except right after a definition), a word such as `관한`, a
     quoted phrase (`“가나다 타워” 신축사업`), or a word ending in `와`/`과` or a
@@ -1262,12 +1331,13 @@ def abbreviation_reuse(doc: DocxDocument) -> list[Finding]:
     `이하`, H1's `○○` or an unclosed parenthesis, starts with a demonstrative
     or relational noun (`그`, `소재`, `소유`), is only a legal form
     (`주식회사`, `Pte. Ltd.`) or is a date, amount or period
-    (`2026. 12. 10.(목)`, `금 50억원`, `USD 50,000,000`, also with its
-    reading); nor for a short name of several items together (`총칭하여`). A
-    party's role before the name is a label, not part of it (`위탁자 가나다개발
-    주식회사`), unless one word that names no organisation follows (`시행사
-    대표이사`). A reuse is the long name after the sentence that defines it
-    (a period after a Latin abbreviation such as `Ltd.` ends none), not inside
+    (`2026. 12. 10.(목)`, `금 1억 2천5백만원`, `USD 50,000,000`, also with
+    its reading); nor for a short name of several items together
+    (`총칭하여`). A party's role before the name is a label, not part of it
+    (`위탁자 가나다개발 주식회사`, `위탁자 겸 수익자 가나다개발 주식회사`),
+    unless one word that names no organisation follows (`시행사 대표이사`). A
+    reuse is the long name after the sentence that defines it (a period after
+    a Latin abbreviation such as `Ltd.` or `ltd.` ends none), not inside
     a longer word, with up to three spaces or none between any two of its
     characters, followed directly by a particle or the copula (it is used in
     a sentence). A name alone in a cell, a party list or `예금주: …` is not
@@ -1391,6 +1461,8 @@ def _definitions(
             previous, floor = floor, match.end()
             if _touches_code(code, *match.span()):
                 continue
+            if len((match["before"] or "").rstrip().rstrip(",")) > _MAX_LEAD:
+                continue
             if _COLLECTIVE_RE.search((match["lead"] or "") + (match["verb"] or "")):
                 continue
             shorts = _SHORT_RE.findall(match["shorts"])
@@ -1439,6 +1511,11 @@ def _long_name(text: str, start: int, floor: int) -> str | None:
     while index >= 0:
         word = words[index]
         if index < len(words) - 1:
+            if word in _ROLE_WORDS and (len(name) > 1 or _names_organisation(name[0])):
+                # A party's role before its name (`위탁자 겸 수익자 가나다개발
+                # 주식회사`) starts it; `시행사 대표이사` is the role's officer,
+                # a name of two words.
+                break
             stop = _stop_before(words, index, after_definition and index == 0, name)
             if stop is None:
                 return None
@@ -1476,10 +1553,6 @@ def _long_name(text: str, start: int, floor: int) -> str | None:
     if not name:
         return None
     name.reverse()
-    if len(name) > 1 and name[0] in _ROLE_WORDS and (len(name) > 2 or _names_organisation(name[1])):
-        # A party's role before its name (`위탁자 가나다개발 주식회사`) starts
-        # it; `시행사 대표이사` is the role's officer, a name of two words.
-        name, hard_stop = name[1:], True
     if len(name) == 1 and not hard_stop and not _names_organisation(name[0]):
         return None
     return _checked_name(" ".join(name))
@@ -1512,7 +1585,7 @@ def _stop_before(words: list[str], index: int, first_after: bool, name: list[str
     closer = _QUOTE_PAIRS.get(word[0])
     if closer is not None and closer in word[1:]:
         return "hard"
-    if word in _CONNECTIVES or _DATE_WORD_RE.fullmatch(word):
+    if word in _CONNECTIVES or _ends_date(words, index):
         return "soft"
     if word in _STOP_WORDS or word[-1] in _PARTICLE_ENDINGS:
         joined = word[-1] in "와과" and word not in _NOUNS_LIKE_JOINED
@@ -1533,6 +1606,22 @@ def _stop_before(words: list[str], index: int, first_after: bool, name: list[str
         # a one-word name must name an organisation, as after a particle.
         return "soft" if _ends_clause(word.rstrip(",")) else None
     return "hard"
+
+
+def _ends_date(words: list[str], index: int) -> bool:
+    """Whether `words[index]` is the last word of a date: a day after its
+    month (`12월 10일`), or a month after its year and before no day of its
+    own (`2026년 12월`; not the `12월` of `2026년 12월 10일자`)."""
+    if index == 0:
+        return False
+    word, before = words[index], words[index - 1]
+    if _DAY_WORD_RE.fullmatch(word):
+        return _MONTH_WORD_RE.fullmatch(before) is not None
+    return (
+        _MONTH_WORD_RE.fullmatch(word) is not None
+        and _YEAR_WORD_RE.fullmatch(before) is not None
+        and _DAY_WORD_RE.match(words[index + 1]) is None
+    )
 
 
 def _ends_clause(word: str) -> bool:
@@ -1596,6 +1685,10 @@ def _checked_name(name: str) -> str | None:
         or name.count("(") != name.count(")")
         or not _LETTER_RE.search(name)
     ):
+        return None
+    amount = _AMOUNT_RE.match(name)
+    if amount is not None and name[amount.end() :].strip() in ("", "정"):
+        # An amount as H3 reads it (`금 1억 2천5백만원`, `금 50억원정`).
         return None
     words = name.split()
     if words[0] in _REFUSED_FIRST_WORDS:

@@ -10,6 +10,7 @@ seeded finding is asserted on its own, never as a count alone.
 
 import json
 import time
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -565,6 +566,27 @@ def test_a_simple_noteref_field_is_a_note_mark() -> None:
         ("시행일: ２０２６.３.２.", [("date", "２０２６.３.２.", "2026. 3. 2.")]),
         ("시행일: 20２６.３.２.", [("date", "20２６.３.２.", "2026. 3. 2.")]),
         ("회의는 ９:３０에 시작한다.", [("time", "９:３０", "09:30")]),
+        # Fourth review: a counted list before the copula or 분/별/용 is no date.
+        ("대상 기간은 2026. 3·4분기이며, 제출 기한은 2026. 12. 31.입니다.", []),
+        ("대상 사업은 2026. 2·3차년도인 경우에 한하며 2026년 12월 10일까지 신청합니다.", []),
+        ("가나다물산 주식회사의 2026. 1·2분기분 이자를 지급합니다.", []),
+        ("라마바은행은 2026. 3·4분기별 실적을 제출합니다.", []),
+        ("교육비: 2026. 1·2학기용 교재", []),
+        # Fine dust is no afternoon (`PM10 시도`); `PM 3시`, `PM3시` and `PM10:30` are.
+        (
+            "측정 결과 PM10 시도 평균은 45㎍/㎥이며, 측정은 9:00에 합니다.",
+            [("time", "9:00", "09:00")],
+        ),
+        ("회의: PM3시", [("time", "PM3시", "15:00")]),
+        ("회의: PM10:30", [("time", "PM10:30", "22:30")]),
+        # Full-width marks typed in the IME's full-width mode.
+        ("시행일: ２０２６．３．２．", [("date", "２０２６．３．２．", "2026. 3. 2.")]),
+        ("시간: 오후 ３：３０", [("time", "오후 ３：３０", "15:30")]),
+        ("참가비: 금 ５，０００원", [("amount", "금 ５，０００원", "금5,000원(금오천원)")]),
+        ("참가비: 금 5,000원（금오천원）", []),
+        # Direction marks Word shows as nothing.
+        ("시행일: 2026.\u202a3.\u202c2.", [("date", "2026.3.2.", "2026. 3. 2.")]),
+        ("시간: 오후\u2066 3시\u2069", [("time", "오후 3시", "15:00")]),
     ],
 )
 def test_notation_of_one_paragraph(line: str, findings: list) -> None:
@@ -1067,6 +1089,129 @@ def test_what_counts_as_a_reuse(tmp_path: Path, body: str, findings: list) -> No
             ["가나다물산 주식회사(이하 “회사”)는 체결한다.", "가나다물산   주식회사는 보고한다."],
             [("가나다물산 주식회사", "회사")],
         ),
+        # Fourth review: a duration or a lone year is part of the name, and so
+        # is the date of a dated document; only the end of a date stops.
+        (
+            [
+                "대주는 90일 이상 연체채권(이하 “부실채권”)을 매각할 수 있다.",
+                "30일 이상 연체채권은 별도로 관리한다.",
+            ],
+            [],
+        ),
+        (
+            [
+                "회사는 3년 만기 무보증 회사채(이하 “본건 사채”)를 발행한다.",
+                "5년 만기 무보증 회사채는 발행하지 않는다.",
+            ],
+            [],
+        ),
+        (
+            [
+                "회사는 2026년 제1회 무보증사채(이하 “본건 사채”)를 발행한다.",
+                "2027년 제1회 무보증사채는 별도다.",
+            ],
+            [],
+        ),
+        (
+            [
+                "차주와 대주가 체결한 2026년 12월 10일자 대출약정서(이하 “본 약정”)에 따른다.",
+                "2027년 1월 5일자 대출약정서는 무관하다.",
+                "차주는 2026년 12월 10일자 대출약정서에 따라 인출한다.",
+            ],
+            [("2026년 12월 10일자 대출약정서", "본 약정")],
+        ),
+        # A role ends the reading back whatever stands before it.
+        (
+            [
+                "위탁자 겸 수익자 가나다개발 주식회사(이하 “위탁자”)는 신탁한다.",
+                "가나다개발 주식회사는 통지한다.",
+            ],
+            [("가나다개발 주식회사", "위탁자")],
+        ),
+        (
+            [
+                "1순위 우선수익자 겸 대주 라마바은행(이하 “대주”)은 대출한다.",
+                "라마바은행은 통지한다.",
+            ],
+            [("라마바은행", "대주")],
+        ),
+        # Common nouns that end like an organisation.
+        (
+            [
+                "가나다제일차 유한회사는 유동화증권(이하 “본건 증권”)을 매각한다.",
+                "다른 회사가 발행한 유동화증권은 담보에 포함되지 않는다.",
+            ],
+            [],
+        ),
+        (
+            [
+                "차주는 자금관리은행(이하 “관리은행”)에 계좌를 개설한다.",
+                "타 사업장의 자금관리은행은 관여하지 않는다.",
+            ],
+            [],
+        ),
+        # An amount H3 reads, with 천/백 or 정, is a value.
+        (
+            [
+                "대출한도: 금 1억 2천5백만원(이하 “대출약정금”)",
+                "차주는 금 1억 2천5백만원을 인출한다.",
+            ],
+            [],
+        ),
+        (["대출한도: 금 50억원정(이하 “대출약정금”)", "차주는 금 50억원정을 인출한다."], []),
+        # Latin abbreviations in any letter case do not end the sentence.
+        (
+            [
+                "가나다물산 주식회사(이하 “회사”)는 ABC co., ltd. 및 "
+                "가나다물산 주식회사의 계열회사와 거래한다."
+            ],
+            [],
+        ),
+        (
+            [
+                "가나다물산 주식회사(이하 “회사”)는 ABC Sdn. Bhd. 및 "
+                "가나다물산 주식회사의 계열회사와 거래한다."
+            ],
+            [],
+        ),
+        # The text before `이하` is at most 80 characters, its own
+        # parentheses (not nested) counted in.
+        (
+            [
+                "가나다개발 주식회사(본점: 서울특별시 중구 가나다로 10, 가나다타워 21층"
+                "(라마동 123-45, 가나다타워 21층 2101호 내지 2105호), 이하 “위탁자”)는 신탁한다.",
+                "가나다개발 주식회사는 통지한다.",
+            ],
+            [("가나다개발 주식회사", "위탁자")],
+        ),
+        (
+            [
+                "가나다개발 주식회사(주소: " + "가" * 76 + ", 이하 “위탁자”)는 신탁한다.",
+                "가나다개발 주식회사는 통지한다.",
+            ],
+            [("가나다개발 주식회사", "위탁자")],
+        ),
+        (
+            [
+                "가나다개발 주식회사(주소: " + "가" * 77 + ", 이하 “위탁자”)는 신탁한다.",
+                "가나다개발 주식회사는 통지한다.",
+            ],
+            [],
+        ),
+        (
+            [
+                "가나다개발 주식회사(본점: "
+                + "".join("(" + "나" * 30 + ")" for _ in range(6))
+                + ", 이하 “위탁자”)는 신탁한다.",
+                "가나다개발 주식회사는 통지한다.",
+            ],
+            [],
+        ),
+        # A draft's placeholder article number is an article title.
+        (
+            ["제○○조(대주) 라마바은행(이하 “대주”)은 대출한다.", "라마바은행은 통지한다."],
+            [("라마바은행", "대주")],
+        ),
     ],
 )
 def test_names_in_contract_sentences(paragraphs: list[str], findings: list) -> None:
@@ -1198,6 +1343,8 @@ def test_reading_changes_nothing(tmp_path: Path) -> None:
         (abbreviation_reuse, ["(가, (나" * 50000]),
         # Many 십/백/천 in one amount, and amounts that almost read.
         (office_notation, ["금" + "1천 " * 50000 + "원", "금 1천 2" * 40000]),
+        # An unclosed bracket before many `확인 필요` is read once.
+        (content_checks.unresolved_markers, ["[" + "확인 필요 " * 40000]),
     ],
 )
 def test_long_input_is_read_in_linear_time(check, paragraphs: list[str]) -> None:
@@ -1205,6 +1352,39 @@ def test_long_input_is_read_in_linear_time(check, paragraphs: list[str]) -> None
     started = time.perf_counter()
     check(document)
     assert time.perf_counter() - started < 10
+
+
+def test_decomposed_hangul_is_read_as_the_syllables_word_shows() -> None:
+    # Text from macOS files or PDF extraction may hold conjoining jamo; Word
+    # draws them as syllables, also when a syllable is split across runs.
+    def decomposed(text: str) -> str:
+        return unicodedata.normalize("NFD", text)
+
+    document = document_of(
+        decomposed("가나다물산 주식회사(이하 “회사”)는 2026년 9월 25일 오후 3시에 체결합니다."),
+        decomposed("가나다물산 주식회사는 금 5,000원과 [확인 필요: 기준금리]를 확인합니다."),
+    )
+    split = document.add_paragraph()
+    split.add_run(decomposed("오")[:1])
+    split.add_run(decomposed("오")[1:] + decomposed("후 4시"))
+    # The 년·월·일 date is not listed: the letter writes no date in digits.
+    assert listed(office_notation(document)) == [
+        ("time", "오후 3시", "15:00"),
+        ("amount", "금 5,000원", "금5,000원(금오천원)"),
+        ("time", "오후 4시", "16:00"),
+    ]
+    assert listed(abbreviation_reuse(document)) == [("가나다물산 주식회사", "회사")]
+    assert [found["marker"] for found in content_checks.unresolved_markers(document)] == [
+        "[확인 필요: 기준금리]"
+    ]
+
+
+def test_a_marker_in_full_width_brackets_is_listed_as_shown() -> None:
+    document = document_of("금리: ［확인 필요: 기준금리］", "발행처: ［발행처 확인］")
+    assert [found["marker"] for found in content_checks.unresolved_markers(document)] == [
+        "［확인 필요: 기준금리］",
+        "［발행처 확인］",
+    ]
 
 
 def _run_with_breaks(count: int):
