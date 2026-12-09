@@ -11,8 +11,16 @@ Changelog (render warnings):
 Changelog (unresolved markers, hangeul-gosu review H1):
     - `unresolved_markers` lists every `[확인 필요: …]`, `[… 확인]` and `○○`
       a reader sees in the rendered document, with its part, the heading
-      before it and its context (`docx_audit.unresolved_markers`). It never
-      changes `ok` or the document.
+      before it and its context (`content_checks.unresolved_markers`). It
+      never changes `ok` or the document.
+
+Changelog (content checks, hangeul-gosu review H3, H4):
+    - `office_notation` lists an office letter's dates, times, amounts and
+      attachment lines that differ from the 편람 notation (empty for other
+      profiles); `abbreviation_reuse` lists a long name written again after
+      `(이하 “X”)` defined a short one. Neither changes `ok` or the document.
+    - A content check that raises is listed in `content_check_errors` (the
+      check, the error type and message); the other checks still run.
 """
 
 import argparse
@@ -92,7 +100,8 @@ def render_document(
     Returns:
         JSON-compatible evidence; ``ok`` covers strict rendering and structural
         issues only, not factual completeness, financial validity or page layout.
-        ``render_warnings`` and ``unresolved_markers`` never change ``ok``.
+        ``render_warnings``, ``unresolved_markers``, ``office_notation``,
+        ``abbreviation_reuse`` and ``content_check_errors`` never change ``ok``.
         Audit failures retain generated files for diagnosis; input, term and
         strict-render failures produce no DOCX.
     """
@@ -107,6 +116,9 @@ def render_document(
         "audit": None,
         "render_warnings": [],
         "unresolved_markers": [],
+        "office_notation": [],
+        "abbreviation_reuse": [],
+        "content_check_errors": [],
         "visual_review": "not_performed",
         "expected_terms": {
             "status": "not_requested",
@@ -190,17 +202,12 @@ def render_document(
             result["stage"] = "audit"
             from docx import Document
 
-            from docx_audit import (
-                audit_to_dict,
-                inspect_document,
-                inspect_terms,
-                unresolved_markers,
-            )
+            from docx_audit import audit_to_dict, inspect_document, inspect_terms
 
             document = Document(str(saved))
             audit = inspect_document(document)
             result["audit"] = audit_to_dict(audit, inspect_terms(document))
-            result["unresolved_markers"] = unresolved_markers(document)
+            _run_content_checks(document, result)
             if audit.issues:
                 result["diagnostics"].extend(
                     {"code": "structural_issue", "message": message} for message in audit.issues
@@ -222,6 +229,31 @@ def render_document(
             result.update({"ok": False, "status": "failed", "stage": "report"})
             result["diagnostics"].append({"code": type(exc).__name__, "message": str(exc)})
     return result
+
+
+def _run_content_checks(document: Any, result: dict[str, Any]) -> None:
+    """Fill the content-check lists of the result.
+
+    Content checks never change ``ok`` (owner decision HD3), so a check that
+    raises is recorded under ``content_check_errors`` and the others still run.
+
+    Args:
+        document: The saved DOCX, open for reading.
+        result: The runner's result, whose ``profile`` is already set.
+    """
+    import content_checks
+
+    names = ["unresolved_markers"]
+    if result["profile"] == "office-letter":
+        names.append("office_notation")
+    names.append("abbreviation_reuse")
+    for name in names:
+        try:
+            result[name] = getattr(content_checks, name)(document)
+        except Exception as exc:  # an advisory list never decides `ok`
+            result["content_check_errors"].append(
+                {"check": name, "code": type(exc).__name__, "message": str(exc)}
+            )
 
 
 class _JsonArgumentParser(argparse.ArgumentParser):

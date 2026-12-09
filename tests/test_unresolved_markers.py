@@ -1,7 +1,7 @@
 """Unresolved markers left in the rendered text (hangeul-gosu review H1).
 
 The runner lists every `[확인 필요: …]`, `[… 확인]` and `○○` a reader sees in
-the rendered document (`docx_audit.unresolved_markers`), as Word shows it:
+the rendered document (`content_checks.unresolved_markers`), as Word shows it:
 escaped and emphasised markers count as they read (owner decision,
 2026-12-09), code does not. The list never changes `ok` or the document.
 Each seeded marker is asserted on its own, never as a count alone.
@@ -16,8 +16,9 @@ from docx.document import Document as DocxDocument
 from docx.oxml import parse_xml
 from docx.oxml.ns import nsdecls
 
+from content_checks import _CODE_BLOCK_BOOKMARK_PREFIX, unresolved_markers
 from document_model import ElementType
-from docx_audit import _CODE_BLOCK_BOOKMARK_PREFIX, inspect_document, unresolved_markers
+from docx_audit import inspect_document
 from ib_renderer import IBDocumentRenderer
 from md_parser import parse_markdown_file
 from scripts import agent_render
@@ -93,8 +94,12 @@ def test_the_review_reproduction_lists_each_marker_and_stays_ok(tmp_path: Path) 
         "heading": None,
         "context": "조건 하나는 [확인 필요: 상환 순위]로 남아 있다.",
     }
-    # docx-audit's own report is unchanged until owner decision HD3.
+    # docx-audit's own report stays unchanged: content checks go in the runner's
+    # result only (owner decision HD3).
     assert result["audit"]["warnings"] == []
+    assert not {"unresolved_markers", "office_notation", "abbreviation_reuse"} & set(
+        result["audit"]
+    )
 
 
 def test_the_cli_prints_the_list(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -289,6 +294,23 @@ def test_field_instructions_are_not_read_and_results_are() -> None:
         + "</w:fldSimple>",
     )
     assert markers(doc) == ["[결과 확인]", "[단순 필드 확인]"]
+
+
+def test_a_footnote_referenced_again_reads_as_a_note_mark(tmp_path: Path) -> None:
+    # The later reference is a NOTEREF field; its number reads as the note
+    # mark (U+FFFC), like the first reference, and the context drops it.
+    body = (
+        "---\nprofile: plain\n---\n"
+        "지원금[^1]은 확정되었다. 기준일[^1] [확인 필요: 기준일[^1]] 금리 ○○%[^1]\n\n"
+        "[^1]: 가상의 조건이다.\n"
+    )
+    result = render(tmp_path, body)
+    assert result["ok"], result["diagnostics"]
+    found = [(item["marker"], item["context"]) for item in result["unresolved_markers"]]
+    assert found == [
+        ("[확인 필요: 기준일￼]", "지원금은 확정되었다. 기준일 [확인 필요: 기준일] 금리 ○○%"),
+        ("○○", "… 확정되었다. 기준일 [확인 필요: 기준일] 금리 ○○%"),
+    ]
 
 
 def test_a_table_of_contents_is_not_read() -> None:
