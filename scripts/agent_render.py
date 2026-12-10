@@ -21,6 +21,12 @@ Changelog (content checks, hangeul-gosu review H3, H4):
       `(이하 “X”)` defined a short one. Neither changes `ok` or the document.
     - A content check that raises is listed in `content_check_errors` (the
       check, the error type and message); the other checks still run.
+
+Changelog (totals rows, hangeul-gosu review HD2):
+    - `table_totals` lists each row a table spec names in `total_rows` whose
+      amounts differ from the sum of the rows above it, cannot be added or
+      cannot be a sum; `table_totals_checked` counts the total cells that
+      were compared. Neither changes `ok` or the document.
 """
 
 import argparse
@@ -101,7 +107,8 @@ def render_document(
         JSON-compatible evidence; ``ok`` covers strict rendering and structural
         issues only, not factual completeness, financial validity or page layout.
         ``render_warnings``, ``unresolved_markers``, ``office_notation``,
-        ``abbreviation_reuse`` and ``content_check_errors`` never change ``ok``.
+        ``abbreviation_reuse``, ``table_totals``, ``table_totals_checked`` and
+        ``content_check_errors`` never change ``ok``.
         Audit failures retain generated files for diagnosis; input, term and
         strict-render failures produce no DOCX.
     """
@@ -118,6 +125,8 @@ def render_document(
         "unresolved_markers": [],
         "office_notation": [],
         "abbreviation_reuse": [],
+        "table_totals": [],
+        "table_totals_checked": 0,
         "content_check_errors": [],
         "visual_review": "not_performed",
         "expected_terms": {
@@ -208,6 +217,7 @@ def render_document(
             audit = inspect_document(document)
             result["audit"] = audit_to_dict(audit, inspect_terms(document))
             _run_content_checks(document, result)
+            _run_table_totals(model, result)
             if audit.issues:
                 result["diagnostics"].extend(
                     {"code": "structural_issue", "message": message} for message in audit.issues
@@ -254,6 +264,28 @@ def _run_content_checks(document: Any, result: dict[str, Any]) -> None:
             result["content_check_errors"].append(
                 {"check": name, "code": type(exc).__name__, "message": str(exc)}
             )
+
+
+def _run_table_totals(model: Any, result: dict[str, Any]) -> None:
+    """Fill ``table_totals`` and ``table_totals_checked`` from the parsed model.
+
+    The totals rows are read from the model the document was rendered from:
+    the DOCX does not say which rows a table spec listed. Like the content
+    checks, the list never changes ``ok`` (owner decision HD2), so an error is
+    recorded under ``content_check_errors``.
+
+    Args:
+        model: The parsed model that was rendered.
+        result: The runner's result.
+    """
+    from document_profiles import table_totals
+
+    try:
+        result["table_totals"], result["table_totals_checked"] = table_totals(model)
+    except Exception as exc:  # an advisory list never decides `ok`
+        result["content_check_errors"].append(
+            {"check": "table_totals", "code": type(exc).__name__, "message": str(exc)}
+        )
 
 
 class _JsonArgumentParser(argparse.ArgumentParser):

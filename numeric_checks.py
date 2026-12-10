@@ -15,6 +15,11 @@ precision, and user input can never raise out of a check.
 Changelog:
     - NEW: `checks:` relations between term values (`total = a + b * 2`).
     - NEW: Repayment schedule arithmetic for the table spec `schedule`.
+
+Changelog (totals rows, hangeul-gosu review HD2):
+    - NEW: `check_total_rows` compares each row a table spec lists in
+      `total_rows` with the sum of the rows above it, for the runner's
+      result only; it never rejects a document.
 """
 
 import json
@@ -632,3 +637,181 @@ def _check_schedule(rows: Sequence[Sequence[str]], spec: ScheduleSpec) -> list[s
 
 def _plain(value: Decimal) -> str:
     return format_quantity(Quantity(value, "plain"))
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# TOTALS ROWS (table spec `total_rows`)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Column roles whose cells are not amounts to add: labels, dates and ratios.
+_UNADDED_ROLES = frozenset({"text", "code", "date", "percent", "bps", "multiple"})
+# A ratio is not added, whatever its column (`8.3%`, `25bp`).
+_RATIO_DIMENSIONS = frozenset({"percent", "bp"})
+
+
+def check_total_rows(
+    rows: Sequence[Sequence[str | None]],
+    total_rows: Sequence[int],
+    subtotal_rows: Sequence[int] = (),
+    roles: Sequence[str] = (),
+) -> tuple[list[dict[str, Any]], int]:
+    """Compare each listed totals row with the sum of the rows above it.
+
+    Only rows the table spec lists in `total_rows` are checked (owner decision
+    HD2, 2026-12-09); nothing is read from a label such as `합계`. A totals
+    row's range is the body rows after the totals row before it (or from the
+    first body row). In each column where the totals row states an amount,
+    that amount is compared with the sum of the range's rows that are not
+    subtotal rows; when none of them states an amount in that column, with the
+    sum of the range's subtotal rows. A blank cell, a dash, text without
+    digits and a merged cell state nothing. A column whose spec role is a
+    label, a date or a ratio (`text`, `code`, `date`, `percent`, `bps`,
+    `multiple`) and a cell written as a ratio (`8.3%`, `25bp`) are not added.
+    The sum may differ from the stated total by one display step for each
+    number added (the coarsest step among them and the total), since every
+    number shown is rounded.
+
+    Args:
+        rows: Visible text of each body row's cells, in table order; None for
+            a merged cell.
+        total_rows: One-based body rows listed as totals rows.
+        subtotal_rows: One-based body rows listed as subtotal rows.
+        roles: The spec's column roles, when it gives them.
+
+    Returns:
+        The findings and the number of total cells compared. A finding has
+        `kind`, `row` and `column` (one-based; None for the whole row) and:
+        `mismatch` gives `stated`, `sum`, `difference`, `tolerance`, the
+        `rows` added and whether they were `subtotals`; `unreadable` gives
+        the `text` of the cell `at_row` that cannot be added and the
+        `reason`; `not_a_sum` gives the `reason` the row cannot be a sum.
+    """
+    with localcontext(_CONTEXT):
+        return _check_total_rows(rows, sorted(set(total_rows)), set(subtotal_rows), roles)
+
+
+def _check_total_rows(
+    rows: Sequence[Sequence[str | None]],
+    total_rows: Sequence[int],
+    subtotal_rows: set[int],
+    roles: Sequence[str],
+) -> tuple[list[dict[str, Any]], int]:
+    findings: list[dict[str, Any]] = []
+    checked = 0
+    start = 1
+    for total in total_rows:
+        if not 1 <= total <= len(rows):
+            continue  # a row the table does not have (a model built by hand)
+        body = range(start, total)  # the rows after the totals row before it
+        start = total + 1
+        stated: list[tuple[int, Quantity]] = []
+        for column, text in enumerate(rows[total - 1]):
+            if column < len(roles) and roles[column] in _UNADDED_ROLES:
+                continue
+            try:
+                quantity = _stated_amount(text)
+            except ValueError:
+                continue  # a label with digits (`합계 (3건)`), not an amount
+            if quantity is not None and quantity.dimension not in _RATIO_DIMENSIONS:
+                stated.append((column, quantity))
+        if not stated:
+            findings.append(_not_a_sum(total, "the row states no amount"))
+            continue
+        if not body:
+            findings.append(
+                _not_a_sum(total, "no row stands between it and the totals row or table start")
+            )
+            continue
+        listed = len(findings)
+        compared = 0
+        for column, quantity in stated:
+            finding, was_compared = _compare_total(
+                rows, body, subtotal_rows, total, column, quantity
+            )
+            compared += was_compared
+            if finding is not None:
+                findings.append(finding)
+        checked += compared
+        if not compared and len(findings) == listed:
+            findings.append(_not_a_sum(total, "no row above it states an amount in its columns"))
+    return findings, checked
+
+
+def _compare_total(
+    rows: Sequence[Sequence[str | None]],
+    body: range,
+    subtotal_rows: set[int],
+    total: int,
+    column: int,
+    stated: Quantity,
+) -> tuple[dict[str, Any] | None, bool]:
+    """Compare one total cell with the sum of its column.
+
+    Returns:
+        A finding (or None) and whether the cell was compared with a sum.
+    """
+    details = [row for row in body if row not in subtotal_rows]
+    subtotals = [row for row in body if row in subtotal_rows]
+    for candidates, from_subtotals in ((details, False), (subtotals, True)):
+        added: list[int] = []
+        value = Decimal(0)
+        step = stated.step
+        for row in candidates:
+            cells = rows[row - 1]
+            text = cells[column] if column < len(cells) else None
+            try:
+                quantity = _stated_amount(text)
+            except ValueError:
+                return _unreadable(total, column, row, text, "not one number"), False
+            if quantity is None:
+                continue
+            if quantity.dimension != stated.dimension:
+                return _unreadable(total, column, row, text, "not in the unit of the total"), False
+            value += quantity.value
+            step = max(step, quantity.step)
+            added.append(row)
+        if not added:
+            continue  # no amount in these rows: try the subtotal rows
+        tolerance = step * len(added)
+        if abs(value - stated.value) <= tolerance:
+            return None, True
+        dimension = stated.dimension
+        return {
+            "kind": "mismatch",
+            "row": total,
+            "column": column + 1,
+            "stated": format_quantity(stated),
+            "sum": format_quantity(Quantity(value, dimension)),
+            "difference": format_quantity(Quantity(stated.value - value, dimension)),
+            "tolerance": format_quantity(Quantity(tolerance, dimension)),
+            "rows": added,
+            "subtotals": from_subtotals,
+        }, True
+    return None, False
+
+
+def _stated_amount(text: str | None) -> Quantity | None:
+    """The amount a cell states, or None for a blank, a dash or text without digits.
+
+    Raises:
+        ValueError: The text has digits but is not one readable value.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned or set(cleaned) <= _DASHES or not any(char.isdigit() for char in cleaned):
+        return None
+    return read_quantity(cleaned)
+
+
+def _not_a_sum(row: int, reason: str) -> dict[str, Any]:
+    return {"kind": "not_a_sum", "row": row, "column": None, "reason": reason}
+
+
+def _unreadable(total: int, column: int, row: int, text: str | None, reason: str) -> dict[str, Any]:
+    return {
+        "kind": "unreadable",
+        "row": total,
+        "column": column + 1,
+        "at_row": row,
+        "text": text,
+        "reason": reason,
+    }
