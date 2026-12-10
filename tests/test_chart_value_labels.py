@@ -159,6 +159,25 @@ def displayed(spec) -> dict[str, str]:
     return shown
 
 
+def broken_line_end(spec, text: str) -> str | None:
+    """The number of a line-end text whose name the engine broke into lines.
+
+    `end_text` keeps the value and two spaces on the first line and breaks a
+    long name (`fit_text`: a break takes the place of a space or is put inside
+    a word), so the drawn text is not the one-line text `displayed` holds.
+    Only a text that starts with a series' value and holds exactly that
+    series' name, spaces and breaks aside, is read.
+    """
+    if "\n" not in text:
+        return None
+    for s in spec.series:
+        number = format_value(s.values[-1], spec.number_format)
+        head = f"{number}  "
+        if text.startswith(head) and "".join(text[len(head) :].split()) == "".join(s.name.split()):
+            return number
+    return None
+
+
 def measure(monkeypatch, spec, width: float) -> tuple[list, object, list[str]]:
     """Draw the chart and return every visible text with its box, the canvas and the warnings."""
     from matplotlib.figure import Figure
@@ -290,6 +309,10 @@ def check(monkeypatch, data: dict, width: float = 6.0) -> list[str]:
         assert box.x0 >= canvas.x0 - 1 and box.x1 <= canvas.x1 + 1, f"{text!r} leaves the picture"
         assert box.y0 >= canvas.y0 - 1 and box.y1 <= canvas.y1 + 1, f"{text!r} leaves the picture"
     shown = displayed(spec)
+    for text, _, tick in texts:
+        number = None if tick or text in shown else broken_line_end(spec, text)
+        if number is not None:
+            shown[text] = number
     values = [(text, box) for text, box, tick in texts if text in shown and not tick]
     for index, (text, box) in enumerate(values):
         for other, other_box in values[index + 1 :]:
@@ -345,6 +368,20 @@ TWIN_POINTS = {
 }
 
 
+# A line whose long name the engine breaks into two lines at 4.5 inches: the
+# value is written with the broken name (found by Hypothesis, 2026-12-10).
+BROKEN_NAME = {
+    "type": "line",
+    "labels": ["A"],
+    "number_format": "bps",
+    "series": [
+        {"name": "A", "values": [-1]},
+        {"name": "AA", "values": [-1]},
+        {"name": "AAAAAAAAAAAA가가", "values": [-10000]},
+    ],
+}
+
+
 @seed(20261114)
 @settings(
     max_examples=150,
@@ -352,12 +389,25 @@ TWIN_POINTS = {
     suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture],
 )
 @given(chart_data(), st.sampled_from([4.5, 6.0]))
+@example(BROKEN_NAME, 4.5)
 @example(SMALL_STACK, 6.0)
 @example(MANY_LINES, 6.0)
 @example(TWIN_POINTS, 4.5)
 @example(TWIN_POINTS, 6.0)
 def test_every_value_is_drawn_whole_or_named_in_a_warning(monkeypatch, data, width):
     check(monkeypatch, data, width)
+
+
+def test_a_broken_line_end_is_read_only_with_its_own_value_and_name():
+    spec = parse_chart_spec(yaml.safe_dump(BROKEN_NAME, allow_unicode=True))
+    assert broken_line_end(spec, "(10,000 bps)  AAAAAAAAAAAA가\n가") == "(10,000 bps)"
+    assert broken_line_end(spec, "(10,000 bps)  AAAAAAAA\nAAAA가가") == "(10,000 bps)"
+    # Unbroken text is `displayed`'s; another name, value or a cut name is no line end.
+    assert broken_line_end(spec, "(10,000 bps)  AAAAAAAAAAAA가가") is None
+    assert broken_line_end(spec, "(10,000 bps)  AAAAAAAAAAAA가\n나") is None
+    assert broken_line_end(spec, "(10,000 bps)  AAAAAAAAAAAA\n가") is None
+    assert broken_line_end(spec, "(1 bps)  AAAAAAAAAAAA가\n가") is None
+    assert broken_line_end(spec, "(10,000 bps)\nAAAAAAAAAAAA가가") is None
 
 
 def test_twin_points_write_one_number_without_a_warning(monkeypatch):
