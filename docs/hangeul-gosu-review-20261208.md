@@ -67,6 +67,7 @@ gosu 자체 시험 자료에도 놓친 오류가 있었다. `samples/seeded_numb
 - 방식은 두 가지다. (가) 너비를 잴 때 날짜를 한 덩어리로 본다. 글자는 바뀌지 않는다. (나) 날짜 안 빈칸을 U+00A0로 바꾼다. 확실하지만 글자가 바뀌어 Word 찾기와 조건 비교에 영향을 준다. (가)를 권한다.
 - 완료 기준: 재현 문서의 Word 쪽 그림에서 날짜가 한 줄에 있거나 물결표(`~`)에서만 나뉜다. 날짜가 없는 샘플의 스냅숏은 바뀌지 않고, 바뀐 샘플은 Word에서 모든 쪽을 확인한다.
 - 결정: HD1. 소유자가 2026-12-09에 (가) 너비 계산을 골랐다.
+- 진행: 2026-12-10에 구현했다. `feat/engine-pagination`의 커밋을 `main` 위에 다시 얹고 그 위에서 했다. Word는 빈칸에서만 줄을 나누므로 물결표에서만 나뉘게 할 수는 없고, 기간 전체가 한 줄에 들어갈 너비를 준다. 기록은 [verification-date-widths-20261210.md](verification-date-widths-20261210.md).
 
 ### H3. 공문 표기를 점검한다(날짜, 시간, 금액, 첨부)
 
@@ -197,7 +198,7 @@ H1·H3·H4가 `main`에 들어간 뒤(PR #40) gosu를 다시 읽었다. 대상�
 | 후보 | 상태 |
 |---|---|
 | H1, H3, H4 | 구현해 `main`에 넣었다(PR #40) |
-| H2 | 하지 않았다. 전제인 `feat/engine-pagination`(`a42e73a`)이 `main`에 없다 |
+| H2 | 재검토 때는 하지 않은 상태였다(전제인 `feat/engine-pagination`의 `a42e73a`가 `main`에 없었다). 같은 날 그 커밋을 다시 얹고 구현했다([verification-date-widths-20261210.md](verification-date-widths-20261210.md)) |
 | 표 합계 검산(HD2) | 재검토 때는 하지 않은 상태였다(코드에 `table_totals`가 없었다). 같은 날 구현했다([verification-table-totals-20261210.md](verification-table-totals-20261210.md)) |
 | H5 | 하지 않았다 |
 | H6~H9 | 하지 않았다 |

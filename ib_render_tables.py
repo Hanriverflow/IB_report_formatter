@@ -82,6 +82,34 @@ class TableRenderer:
         {"년도", "연도", "기준월", "기준일", "연월", "일자", "날짜", "date", "year", "as of"}
     )
     _TOKEN_SPLIT_RE = re.compile(r"\s+")
+    # A date in digits whose numbers are spaced (`2026. 12. 31.`, `2026. 12.`,
+    # `2026. 3. 2.(월)`): Word may break the line at any of its spaces. Two
+    # joined by a tilde are a period (`2026. 3. 2.~2026. 12. 31.`,
+    # `2026. 3. 2.(월)~12. 31.(목)`); a tilde with a space beside it gives Word
+    # a place to break between the two dates.
+    _DATE_PART = r"(?:[ \u00a0]?\d{1,2}(?:\.|(?![\d.,])))"
+    _WEEKDAY = r"(?:\([월화수목금토일]\))?"
+    _SPACED_DATE = r"(?:19|20)\d{2}\." + _DATE_PART + r"{1,2}" + _WEEKDAY
+    _SPACED_DATE_RE = re.compile(r"(?<![\d.,])" + _SPACED_DATE)
+    _DATE_PERIOD_RE = re.compile(
+        r"(?<![\d.,])"
+        + _SPACED_DATE
+        + r"(?:[~∼～〜](?:"
+        + _SPACED_DATE
+        + r"|\d{1,2}\."
+        + _DATE_PART
+        + _WEEKDAY
+        + r"))?"
+    )
+    # Advance of a date's characters in ems, a little over what Word draws in
+    # the table fonts: digits and the tilde, then periods, spaces and
+    # parentheses; a weekday is a full-width character.
+    _DATE_NARROW_CHARACTERS = frozenset(". \u00a0()")
+    _DATE_DIGIT_EM = 0.57
+    _DATE_NARROW_EM = 0.36
+    # Left and right cell margins of the table style, and room for rounding.
+    _CELL_MARGINS_INCHES = 0.16
+    _DATE_WIDTH_ALLOWANCE = 1.03
     _NUMERIC_LIKE_RE = re.compile(
         r"^\(?[+-]?\d[\d,]*(?:\.\d+)?\)?\s*"
         r"(?:%|bp|bps|x|배|원|천원|만원|백만원|억원|억|조|주|개|명|건)?$",
@@ -394,6 +422,8 @@ class TableRenderer:
         single-column header cell requires room for its longest unbreakable token
         in the bold header size plus the cell margins, and merged header cells
         impose no minimum (see `_required_minimums` for the graceful fallback).
+        A column with a spaced date also requires room for it (`_date_widths`)
+        when the section can hold the header words and the dates together.
         """
         natural = self._term_sheet_natural_widths(table, column_kinds)
         if natural is not None and sum(natural) <= available:
@@ -410,9 +440,16 @@ class TableRenderer:
                 text = line_text(cell.runs or TextParser.parse_runs_plain(cell.content))
                 width = header_token_width(text, STYLE.TABLE_HEADER_SIZE) / self._EMUS_PER_INCH
                 required[index] = max(required[index], width)
-        widths = self._estimate_column_widths(
-            table, available / self._EMUS_PER_INCH, column_kinds, required
-        )
+        available_inches = available / self._EMUS_PER_INCH
+        widths = self._estimate_column_widths(table, available_inches, column_kinds, required)
+        dates = self._date_widths(table, available_inches)
+        if dates is not None and self._too_narrow(widths, dates):
+            # Room for the dates too, when the section holds both; else the
+            # header words alone, as before.
+            both = [max(pair) for pair in zip(required, dates, strict=True)]
+            floor = self._MIN_COLUMN_WIDTH_INCHES
+            if sum(max(floor, need) for need in both) <= available_inches:
+                widths = self._estimate_column_widths(table, available_inches, column_kinds, both)
         return [int(Inches(width)) for width in widths]
 
     def _term_sheet_natural_widths(self, table: Table, column_kinds: list[str]) -> list[int] | None:
@@ -775,11 +812,14 @@ class TableRenderer:
 
     def _apply_column_widths(self, word_table, table: Table, column_kinds: list[str]) -> None:
         """Apply content-aware column widths for more readable report tables."""
-        widths = self._estimate_column_widths(
-            table,
-            self._get_available_table_width_inches(),
-            column_kinds=column_kinds,
-        )
+        available = self._get_available_table_width_inches()
+        widths = self._estimate_column_widths(table, available, column_kinds=column_kinds)
+        dates = self._date_widths(table, available)
+        if dates is not None and self._too_narrow(widths, dates):
+            # Only a table whose dates would be split is laid out again.
+            widths = self._estimate_column_widths(
+                table, available, column_kinds=column_kinds, required_widths=dates
+            )
         if not widths:
             return
 
@@ -791,6 +831,77 @@ class TableRenderer:
             word_table.columns[c_idx].width = width
             for cell in word_table.columns[c_idx].cells:
                 cell.width = width
+
+    def _date_widths(self, table: Table, available_width_inches: float) -> list[float] | None:
+        """Per-column widths (inches) that keep each spaced date on one line.
+
+        Word breaks a line at any space, so a date written `2026. 12. 31.` in a
+        narrow column is split between its numbers. The characters are left as
+        written (owner decision HD1, 2026-12-09); instead the column gets room
+        for its widest date. A period of two dates joined by a tilde is
+        measured whole, since Word breaks it only at the spaces inside its
+        dates; when the section cannot hold the periods, each single date is
+        given room instead, and when it cannot hold those either, nothing is
+        required and the widths are those of a table without dates. The caller
+        lays a table out again only when a column would be narrower than its
+        date requires, so every other table keeps its widths.
+
+        Args:
+            table: The table being drawn.
+            available_width_inches: The section's width for the table.
+
+        Returns:
+            One width per column (0 for a column without such a date), or None
+            when no cell holds a spaced date or the section cannot hold them.
+        """
+        periods = [0.0] * table.col_count
+        dates = [0.0] * table.col_count
+        roles = self._column_roles(table)
+        for row_index, row in enumerate(table.rows):
+            bold = 1.1 if row_index < table.header_rows else 1.0
+            size = STYLE.TABLE_HEADER_SIZE if bold > 1.0 else STYLE.TABLE_BODY_SIZE
+            for index in range(min(len(row.cells), table.col_count)):
+                if self._is_span_cell(row, index):
+                    continue
+                if index + 1 < len(row.cells) and row.cells[index + 1].merge == "left":
+                    continue  # a cell merged across columns has their width together
+                cell = row.cells[index]
+                role = roles[index] if index < len(roles) else None
+                text = self._cell_display_text(cell, table.table_type, role)
+                for pattern, required in (
+                    (self._DATE_PERIOD_RE, periods),
+                    (self._SPACED_DATE_RE, dates),
+                ):
+                    for match in pattern.finditer(text):
+                        if " " not in match.group() and "\u00a0" not in match.group():
+                            continue  # no space inside: already one word
+                        width = self._date_width(match.group(), size.pt) * bold
+                        required[index] = max(required[index], width)
+        for required in (periods, dates):
+            if not any(required):
+                return None
+            floor = self._MIN_COLUMN_WIDTH_INCHES
+            if sum(max(floor, need) for need in required) <= available_width_inches:
+                return required
+        return None
+
+    @staticmethod
+    def _too_narrow(widths: list[float], required: list[float]) -> bool:
+        """Whether a column is narrower than the width its date requires."""
+        return any(need > width + 0.001 for need, width in zip(required, widths, strict=False))
+
+    @classmethod
+    def _date_width(cls, text: str, font_size_pt: float) -> float:
+        """Width in inches of a cell that holds a date expression on one line."""
+        ems = 0.0
+        for character in text:
+            if character in cls._DATE_NARROW_CHARACTERS:
+                ems += cls._DATE_NARROW_EM
+            elif character.isascii() or character in "∼":
+                ems += cls._DATE_DIGIT_EM
+            else:
+                ems += 1.0
+        return ems * font_size_pt / 72 * cls._DATE_WIDTH_ALLOWANCE + cls._CELL_MARGINS_INCHES
 
     def _estimate_column_widths(
         self,
