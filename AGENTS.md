@@ -6,7 +6,7 @@
 
 For requests to **write or revise a document from source material**, the source-project workflow uses `.agents/skills/ib-document/SKILL.md` (`$ib-document`). Installed Claude Code/Codex plugin work instead uses `skills/setup/SKILL.md` and `skills/ib-document/SKILL.md`, calling `scripts/plugin_runtime.py` to keep dependencies and outputs outside the plugin; see `docs/plugin-guide.md`. Both workflows remain supported. The host supplies the LLM and orchestration; this repository remains the deterministic MD→DOCX tool. Read the applicable skill by path if automatic discovery is unavailable. This routing does not apply to ordinary engine development.
 
-The source-project workflow records source facts and unresolved conditions, drafts profile-aware Markdown/YAML, runs `scripts/agent_render.py` in strict mode, and reviews diagnostics with at most two repair revisions. Keep real source/house/output files outside the repository. Never change source facts or remove checks merely to obtain a passing render. Source review, structural audit and actual visual review are separate statuses. Beginner instructions: `docs/codex-start.html`.
+The source-project workflow records source facts and unresolved conditions, drafts profile-aware Markdown/YAML, runs `scripts/agent_render.py` in strict mode, and reviews diagnostics with at most two repair revisions. Keep real source/house/output files outside the repository. Never change source facts or remove checks merely to obtain a passing render. Source review, structural audit and actual visual review are separate statuses. Both skill files open with the same "Choose the procedure" table (author from source, convert only, revise part of a draft, check only, each with what not to do), the order of precedence, "Revise part of a draft" (the runner's `--previous-docx` and `--locked-text`) and a four-list "Handoff note"; `tests/test_skill_procedures.py` keeps the two files alike and every option, result entry and warning they name real, so change both files together. Beginner instructions: `docs/codex-start.html`.
 
 ## Product boundary
 
@@ -35,6 +35,7 @@ Totals rows compared with the rows above them in the runner's result (owner deci
 Room for spaced dates in table columns (hangeul-gosu H2, owner decision HD1): verification `docs/verification-date-widths-20261210.md`.
 Warning for photos that hold where they were taken (hangeul-gosu H10, owner decision HD6): verification `docs/verification-photo-location-20261210.md`.
 Changes between two renders and locked wording in the runner's result (hangeul-gosu H6): verification `docs/verification-revision-checks-20261210.md`.
+Authoring skills' procedure for each kind of request and handoff note (hangeul-gosu H14): verification `docs/verification-skill-procedures-20261210.md`.
 
 ## Quick reference
 
