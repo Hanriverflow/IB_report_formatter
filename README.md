@@ -639,6 +639,8 @@ For a revision, give the runner the earlier render and, when some wording is fix
 
 `prose_style` lists a short, closed set of wording points that hold for any Korean business document: a double passive (`운영되어지며`), `~에 있어서`, `~을 필요로 하다`, a dash or an exclamation mark in a sentence, an emoji, `단순한 A가 아니라 B`, and a table whose cells end both as sentences and as nominal phrases. Each entry is a place to judge, not an error, and the list never changes `ok`. Code, quoted text, locked wording and a term sheet's house wording are not read.
 
+`fonts_used` lists the fonts the rendered document names, most used first, with the runs that name each and the definitions (document defaults, styles in use, numbering levels) that do. A recipient's computer replaces a font it does not have, which moves lines and pages; check the list when a theme changes fonts.
+
 ```sh
 uv sync --extra dev
 uv run pytest tests/

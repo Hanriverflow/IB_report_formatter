@@ -54,6 +54,10 @@ Whole-project audit of 2026-11-15: defects found by reading every module, each r
 - Amounts are read as displayed, after term substitution, from the parsed table cells: `(200)`, `△300`, `약 1,000`, `10억원` beside `5,000만원`. A blank cell, a dash, text without digits and a merged cell state nothing. Columns with the role `text`, `code`, `date`, `percent`, `bps` or `multiple`, and cells written as a ratio (`8.3%`, `25bp`), are not added. The sum may differ from the total by one display step for each number added, since every number shown is rounded. No row is found by a label such as `합계`.
 - Neither key changes `ok`, the status, strict mode or the document; an error in the check is recorded in `content_check_errors`. The repository's samples list nothing.
 
+### Fonts a document names, in the runner's result (hangeul-gosu review H15)
+Output documents are unchanged. Verification: `docs/verification-fonts-used-20261210.md`.
+- `fonts_used` lists every font the rendered document names, most used first: `runs` (runs of the body, notes, headers and footers that name it themselves) and `definitions` (document defaults, styles in use and numbering levels). A recipient's computer replaces a font it does not have, which moves lines and pages; the list says which fonts are needed, not which the recipient has. Styles no paragraph, run or table uses are not counted, and a theme font is given by the name the theme gives it.
+
 ### Genre-neutral prose points in the runner's result (hangeul-gosu review H5)
 Output documents are unchanged. Verification: `docs/verification-prose-style-20261210.md`.
 - The runner's result gains `prose_style` (new module `prose_checks.py`): a closed set of wording points that hold for any Korean business document, each with its rule, text, part, heading, context and reason. Rules: a double passive (`운영되어지며`), `~에 있어서` and `~을 필요로 하다`, a dash or an exclamation mark in a sentence, an emoji, `단순한 A가 아니라 B`, and a table whose cells end both as sentences (`~한다.`) and as nominal phrases (`~함`).

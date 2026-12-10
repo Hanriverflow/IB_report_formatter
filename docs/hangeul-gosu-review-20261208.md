@@ -257,6 +257,7 @@ H1·H3·H4가 `main`에 들어간 뒤(PR #40) gosu를 다시 읽었다. 대상�
 
 - gosu: `tools/check_print.py --fonts`가 허용 목록 밖 글꼴을 알린다. 받는 쪽 PC에 없는 글꼴은 다른 글꼴로 바뀐다.
 - IB: 테마가 글꼴을 바꿀 수 있는데 `docx-audit`는 쓰인 글꼴을 나열하지 않는다. 여섯 후보 가운데 가치가 가장 낮다.
+- 진행: 2026-12-10에 실행기 결과의 `fonts_used`로 구현했다(허용 목록 없이 나열만). 기록은 [verification-fonts-used-20261210.md](verification-fonts-used-20261210.md).
 
 ### 10.3 지난 후보에 더할 점
 

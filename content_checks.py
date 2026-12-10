@@ -46,6 +46,11 @@ Changelog (declared term groups and required items, hangeul-gosu review H12, H13
     - `required_items` lists each declared item none of whose expressions the
       document shows. Both read only what a checks file declares; nothing is
       inferred from the text.
+
+Changelog (fonts, hangeul-gosu review H15):
+    - `fonts_used` lists the fonts a document names, with the number of runs
+      and of style or numbering definitions that name each. A reader's
+      computer replaces a font it does not have.
 """
 
 import bisect
@@ -2273,3 +2278,115 @@ def required_items(doc: DocxDocument, required: Any) -> tuple[list[dict[str, Any
         if not any(_squeezed(expression) in joined for expression in expressions)
     ]
     return found, len(items)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# FONTS (H15)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_FONT_ATTRIBUTES = ("ascii", "hAnsi", "eastAsia", "cs")
+_THEME_ATTRIBUTES = ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme")
+_THEME_SCRIPTS = {"HAnsi": "latin", "Ascii": "latin", "EastAsia": "ea", "Bidi": "cs"}
+_DRAWING = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_THEME_TYPE = "application/vnd.openxmlformats-officedocument.theme+xml"
+# Parts whose runs a reader sees, and parts that only define formatting.
+_FONT_RUN_PARTS = frozenset({CT.WML_DOCUMENT_MAIN, *_MARKER_PARTS})
+_FONT_DEFINITION_PARTS = frozenset({CT.WML_STYLES, CT.WML_NUMBERING})
+
+
+def fonts_used(doc: DocxDocument) -> list[dict[str, Any]]:
+    """List the fonts a document names (review H15).
+
+    A computer that does not have a font draws another in its place, which
+    moves line and page breaks. The list says which fonts the recipient
+    needs; it does not know which the recipient has. Every `w:rFonts` of the
+    main document, notes, headers and footers is read, with those of the
+    document defaults, of the styles in use (a style a paragraph, run or
+    table of those parts names, a default style, and the styles they are
+    based on or linked to) and of the numbering levels, for Latin, East
+    Asian and complex-script text alike. A theme font
+    (`w:asciiTheme="minorHAnsi"`) is read as the name the theme gives it,
+    and left out when the theme gives none.
+
+    Args:
+        doc: Open document to read without modifying it.
+
+    Returns:
+        One entry per font name, most used first: `name`, `runs` (runs of
+        the shown parts that name it themselves) and `definitions` (document
+        defaults, styles in use and numbering levels that name it).
+    """
+    theme: dict[str, str] = {}
+    shown: list[Any] = []
+    defining: list[Any] = []
+    for part in sorted(doc.part.package.parts, key=lambda part: str(part.partname)):
+        kind = part.content_type
+        if kind != _THEME_TYPE and kind not in _FONT_RUN_PARTS | _FONT_DEFINITION_PARTS:
+            continue
+        root = getattr(part, "element", None)
+        if root is None:
+            root = _parse_xml_part(part.blob)
+            if root is None:
+                continue
+        if kind == _THEME_TYPE:
+            for weight in ("major", "minor"):
+                fonts = next(root.iter(f"{_DRAWING}{weight}Font"), None)
+                if fonts is not None:
+                    for script in ("latin", "ea", "cs"):
+                        face = fonts.find(_DRAWING + script)
+                        typeface = face.get("typeface") if face is not None else None
+                        if typeface:
+                            theme[weight + script] = typeface
+        elif kind in _FONT_RUN_PARTS:
+            shown.append(root)
+        else:
+            defining.append(root)
+    counted: dict[str, list[int]] = {}
+
+    def count(scope: Any, column: int) -> None:
+        for fonts in scope.iter(qn("w:rFonts")):
+            names = {fonts.get(qn("w:" + attribute)) for attribute in _FONT_ATTRIBUTES}
+            for attribute in _THEME_ATTRIBUTES:
+                reference = fonts.get(qn("w:" + attribute))
+                if reference:
+                    weight = "major" if reference.startswith("major") else "minor"
+                    script = _THEME_SCRIPTS.get(reference[len(weight) :])
+                    names.add(theme.get(weight + script) if script else None)
+            for name in names:
+                if name:
+                    counted.setdefault(name, [0, 0])[column] += 1
+
+    named: set[str] = set()
+    for root in shown:
+        count(root, 0)
+        for tag in ("w:pStyle", "w:rStyle", "w:tblStyle"):
+            named.update(node.get(qn("w:val")) or "" for node in root.iter(qn(tag)))
+    for root in defining:
+        styles = {style.get(qn("w:styleId")): style for style in root.iter(qn("w:style"))}
+        if not styles:
+            count(root, 1)  # numbering levels
+            continue
+        for defaults in root.iter(qn("w:docDefaults")):
+            count(defaults, 1)
+        pending = [
+            identifier
+            for identifier, style in styles.items()
+            if identifier in named or style.get(qn("w:default")) in ("1", "true")
+        ]
+        used: set[str | None] = set()
+        while pending:
+            identifier = pending.pop()
+            if identifier in used or identifier not in styles:
+                continue
+            used.add(identifier)
+            for tag in ("w:basedOn", "w:link"):
+                for node in styles[identifier].iter(qn(tag)):
+                    pending.append(node.get(qn("w:val")))
+        for identifier in used:
+            count(styles[identifier], 1)
+    return [
+        {"name": name, "runs": runs, "definitions": definitions}
+        for name, (runs, definitions) in sorted(
+            counted.items(), key=lambda item: (-item[1][0], -item[1][1], item[0])
+        )
+    ]
