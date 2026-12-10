@@ -28,7 +28,7 @@ Alt-text warnings (roadmap E9, alt text only; no colour-contrast check): verific
 A footnote referenced more than once (Word could not open the document): verification `docs/verification-footnote-rereference-20261114.md`.
 IB/consulting chart style (roadmap E10): verification `docs/verification-charts-20261114.md`.
 Converted-document fixes (financial date headers, inline `<sup>`/`<sub>`, stand-in `image` captions, converter banner and covers in `--converted-term-sheet`): verification `docs/verification-converted-realcase-20261208.md`.
-Review of the hangeul-gosu HWPX project (candidate content checks H1–H9 and owner decisions HD1–HD5; not active requirements until approved): `docs/hangeul-gosu-review-20261208.md`.
+Review of the hangeul-gosu HWPX project (candidate content checks H1–H15 and owner decisions HD1–HD7; §10 is the 2026-12-10 re-review of gosu 3.8.0 with the owner's work order; an item is an active requirement only once its turn in that order starts): `docs/hangeul-gosu-review-20261208.md`.
 Unresolved markers in the runner's result (hangeul-gosu H1): verification `docs/verification-unresolved-markers-20261209.md`.
 Office-letter notation and defined short names in the runner's result (hangeul-gosu H3, H4; owner decisions HD1–HD5 of 2026-12-09): verification `docs/verification-content-checks-20261209.md`.
 
