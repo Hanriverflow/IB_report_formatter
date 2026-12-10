@@ -34,6 +34,7 @@ RESULT_ENTRIES = [
     "locked_text",
     "term_variants",
     "required_items",
+    "prose_style",
 ]
 
 

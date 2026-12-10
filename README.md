@@ -637,6 +637,8 @@ For a revision, give the runner the earlier render and, when some wording is fix
 
 `--document-checks checks.json` declares what to look for in the wording: `{"term_groups": {"대출약정": ["대출약정", "대출 약정", "여신약정"]}, "required": ["담보", {"name": "기한이익 상실", "any": ["기한이익 상실", "기한의 이익 상실"]}]}`. `term_variants` lists each declared group of which the document shows two or more expressions, with counts and first places; `required_items` lists each declared item none of whose expressions a shown paragraph holds. Only declared groups and items are read, code is not, and neither list changes `ok`. Declare a group only for expressions meant to be one term; a required item found says the words are there, not that the clause is right.
 
+`prose_style` lists a short, closed set of wording points that hold for any Korean business document: a double passive (`운영되어지며`), `~에 있어서`, `~을 필요로 하다`, a dash or an exclamation mark in a sentence, an emoji, `단순한 A가 아니라 B`, and a table whose cells end both as sentences and as nominal phrases. Each entry is a place to judge, not an error, and the list never changes `ok`. Code, quoted text, locked wording and a term sheet's house wording are not read.
+
 ```sh
 uv sync --extra dev
 uv run pytest tests/

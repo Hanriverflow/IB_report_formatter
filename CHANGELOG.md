@@ -54,6 +54,13 @@ Whole-project audit of 2026-11-15: defects found by reading every module, each r
 - Amounts are read as displayed, after term substitution, from the parsed table cells: `(200)`, `△300`, `약 1,000`, `10억원` beside `5,000만원`. A blank cell, a dash, text without digits and a merged cell state nothing. Columns with the role `text`, `code`, `date`, `percent`, `bps` or `multiple`, and cells written as a ratio (`8.3%`, `25bp`), are not added. The sum may differ from the total by one display step for each number added, since every number shown is rounded. No row is found by a label such as `합계`.
 - Neither key changes `ok`, the status, strict mode or the document; an error in the check is recorded in `content_check_errors`. The repository's samples list nothing.
 
+### Genre-neutral prose points in the runner's result (hangeul-gosu review H5)
+Output documents are unchanged. Verification: `docs/verification-prose-style-20261210.md`.
+- The runner's result gains `prose_style` (new module `prose_checks.py`): a closed set of wording points that hold for any Korean business document, each with its rule, text, part, heading, context and reason. Rules: a double passive (`운영되어지며`), `~에 있어서` and `~을 필요로 하다`, a dash or an exclamation mark in a sentence, an emoji, `단순한 A가 아니라 B`, and a table whose cells end both as sentences (`~한다.`) and as nominal phrases (`~함`).
+- It is advice for an author to judge: it never changes `ok`, the status or the document. Rules drawn from one genre's word counts are not taken (owner decision HD5), nor `천원 → 천 원`, which contradicts the amount units of financial documents.
+- Not read: code, quoted text (`“”`, `""`, `「」`, `『』`), a paragraph a line of `--locked-text` holds whole, and a term sheet's house wording. A dash after a paragraph's label (`① 집금 단계 — …`) is not listed. No repository sample is listed.
+- The DOCX output converter fills a caller's `house_texts` list with the house wording it wrote, as it fills `render_warnings`.
+
 ### Declared term groups and required items in the runner's result (hangeul-gosu review H12, H13)
 Output documents are unchanged. Verification: `docs/verification-declared-checks-20261210.md`.
 - The runner (and the plugin launcher) take `--document-checks`, a JSON object with `term_groups` and `required`, either or both. Only what the file declares is read; nothing is inferred from the text.

@@ -42,6 +42,13 @@ Changelog (declared term groups and required items, hangeul-gosu review H12, H13
       more forms) and its `required` fill `required_items` (expressions the
       document does not show). Only what the file declares is read; neither
       changes `ok` or the document.
+
+Changelog (prose points, hangeul-gosu review H5):
+    - `prose_style` lists genre-neutral wording points (`prose_checks`): a
+      double passive, `~에 있어서`, `~을 필요로 하다`, a dash or exclamation
+      mark in a sentence, an emoji, `단순한 A가 아니라 B`, and a table that
+      mixes sentence endings. Code, quoted text, locked wording and house
+      wording are not read. Advice only: it never changes `ok`.
 """
 
 import argparse
@@ -136,8 +143,8 @@ def render_document(
         issues only, not factual completeness, financial validity or page layout.
         ``render_warnings``, ``unresolved_markers``, ``office_notation``,
         ``abbreviation_reuse``, ``table_totals``, ``table_totals_checked``,
-        ``text_changes``, ``locked_text``, ``term_variants``, ``required_items``
-        and ``content_check_errors`` never change ``ok``.
+        ``text_changes``, ``locked_text``, ``term_variants``, ``required_items``,
+        ``prose_style`` and ``content_check_errors`` never change ``ok``.
         Audit failures retain generated files for diagnosis; input, term and
         strict-render failures produce no DOCX.
     """
@@ -160,6 +167,7 @@ def render_document(
         "locked_text": {"status": "not_requested", "checked": 0, "findings": []},
         "term_variants": {"status": "not_requested", "checked": 0, "findings": []},
         "required_items": {"status": "not_requested", "checked": 0, "findings": []},
+        "prose_style": [],
         "content_check_errors": [],
         "visual_review": "not_performed",
         "expected_terms": {
@@ -168,6 +176,7 @@ def render_document(
             "scope": "Exact comparison with parsed terms only; not source truth or prose completeness.",
         },
     }
+    house_texts: list[str] = []
     owned_directory: Path | None = None
     rejection_types: tuple[type[ValueError], ...] = ()
     try:
@@ -241,6 +250,7 @@ def render_document(
                     strict=True,
                     profile=profile,
                     render_warnings=result["render_warnings"],
+                    house_texts=house_texts,
                 )
             ).resolve()
             result["output"].update({"path": str(saved), "sha256": _sha256(saved)})
@@ -256,6 +266,7 @@ def render_document(
             _run_table_totals(model, result)
             _run_revision_checks(document, result, previous_path, locked_path)
             _run_declared_checks(document, result, checks_path)
+            _run_prose_style(document, result, locked_path, house_texts)
             if audit.issues:
                 result["diagnostics"].extend(
                     {"code": "structural_issue", "message": message} for message in audit.issues
@@ -381,6 +392,36 @@ def _run_revision_checks(
             result["content_check_errors"].append(
                 {"check": "locked_text", "code": type(exc).__name__, "message": str(exc)}
             )
+
+
+def _run_prose_style(
+    document: Any, result: dict[str, Any], locked: Path | None, house_texts: list[str]
+) -> None:
+    """Fill ``prose_style``: genre-neutral wording points, as advice only.
+
+    Locked wording and the house wording the renderer wrote are not the
+    author's to rewrite and are not read. Like the content checks, the list
+    never changes ``ok``; an error is recorded under ``content_check_errors``.
+
+    Args:
+        document: The saved DOCX, open for reading.
+        result: The runner's result.
+        locked: The text file of locked paragraphs, if any.
+        house_texts: House wording of the rendered document.
+    """
+    try:
+        from prose_checks import prose_style
+
+        excluded = list(house_texts)
+        if locked is not None and result["locked_text"]["status"] == "checked":
+            from input_safety import read_input_file
+
+            excluded.append(read_input_file(locked).decode("utf-8-sig"))
+        result["prose_style"] = prose_style(document, excluded)
+    except Exception as exc:  # an advisory list never decides `ok`
+        result["content_check_errors"].append(
+            {"check": "prose_style", "code": type(exc).__name__, "message": str(exc)}
+        )
 
 
 _DECLARED_CHECKS = {"term_groups": "term_variants", "required": "required_items"}
