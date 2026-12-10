@@ -201,7 +201,8 @@ H1·H3·H4가 `main`에 들어간 뒤(PR #40) gosu를 다시 읽었다. 대상�
 | H2 | 재검토 때는 하지 않은 상태였다(전제인 `feat/engine-pagination`의 `a42e73a`가 `main`에 없었다). 같은 날 그 커밋을 다시 얹고 구현했다([verification-date-widths-20261210.md](verification-date-widths-20261210.md)) |
 | 표 합계 검산(HD2) | 재검토 때는 하지 않은 상태였다(코드에 `table_totals`가 없었다). 같은 날 구현했다([verification-table-totals-20261210.md](verification-table-totals-20261210.md)) |
 | H5 | 하지 않았다 |
-| H6~H9 | 하지 않았다 |
+| H6 | 재검토 때는 하지 않은 상태였다. 같은 날 구현했다([verification-revision-checks-20261210.md](verification-revision-checks-20261210.md)) |
+| H7~H9 | 하지 않았다 |
 
 ### 10.2 새 후보
 

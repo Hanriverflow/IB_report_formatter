@@ -27,6 +27,14 @@ Changelog (totals rows, hangeul-gosu review HD2):
       amounts differ from the sum of the rows above it, cannot be added or
       cannot be a sum; `table_totals_checked` counts the total cells that
       were compared. Neither changes `ok` or the document.
+
+Changelog (changes between renders and locked wording, hangeul-gosu review H6):
+    - `--previous-docx` fills `text_changes`: where the shown text of the new
+      document differs from an earlier DOCX. `--locked-text` fills
+      `locked_text`: the paragraphs of a UTF-8 text file the new document
+      does not show, whitespace aside. Each entry has a `status`
+      (`not_requested`, `compared` or `checked`, `failed`); neither changes
+      `ok` or the document.
 """
 
 import argparse
@@ -94,6 +102,8 @@ def render_document(
     output_dir: str,
     profile: str | None = None,
     expected_terms: str | None = None,
+    previous_docx: str | None = None,
+    locked_text: str | None = None,
 ) -> dict[str, Any]:
     """Render one source in an exclusively reserved output directory.
 
@@ -102,13 +112,19 @@ def render_document(
         output_dir: A directory that must not already exist.
         profile: Explicit parser and renderer profile override, if requested.
         expected_terms: Optional JSON object of exact string term values.
+        previous_docx: Optional earlier DOCX; the result lists where the shown
+            text of the new document differs from it (``text_changes``).
+        locked_text: Optional UTF-8 text of paragraphs that must be shown as
+            written, one a line; the result lists those the new document does
+            not show (``locked_text``).
 
     Returns:
         JSON-compatible evidence; ``ok`` covers strict rendering and structural
         issues only, not factual completeness, financial validity or page layout.
         ``render_warnings``, ``unresolved_markers``, ``office_notation``,
-        ``abbreviation_reuse``, ``table_totals``, ``table_totals_checked`` and
-        ``content_check_errors`` never change ``ok``.
+        ``abbreviation_reuse``, ``table_totals``, ``table_totals_checked``,
+        ``text_changes``, ``locked_text`` and ``content_check_errors`` never
+        change ``ok``.
         Audit failures retain generated files for diagnosis; input, term and
         strict-render failures produce no DOCX.
     """
@@ -127,6 +143,8 @@ def render_document(
         "abbreviation_reuse": [],
         "table_totals": [],
         "table_totals_checked": 0,
+        "text_changes": {"status": "not_requested", "changes": []},
+        "locked_text": {"status": "not_requested", "checked": 0, "findings": []},
         "content_check_errors": [],
         "visual_review": "not_performed",
         "expected_terms": {
@@ -143,7 +161,9 @@ def render_document(
         result["input"]["path"] = str(source_path)
         result["output"]["directory"] = str(destination)
         expected_path = Path(expected_terms).resolve() if expected_terms is not None else None
-        for input_path in (source_path, expected_path):
+        previous_path = Path(previous_docx).resolve() if previous_docx is not None else None
+        locked_path = Path(locked_text).resolve() if locked_text is not None else None
+        for input_path in (source_path, expected_path, previous_path, locked_path):
             if input_path is not None and input_path.is_relative_to(destination):
                 raise ValueError("Output directory must not contain an input file")
         # mkdir is the reservation: no pre-check race and no reuse of even empty directories.
@@ -218,6 +238,7 @@ def render_document(
             result["audit"] = audit_to_dict(audit, inspect_terms(document))
             _run_content_checks(document, result)
             _run_table_totals(model, result)
+            _run_revision_checks(document, result, previous_path, locked_path)
             if audit.issues:
                 result["diagnostics"].extend(
                     {"code": "structural_issue", "message": message} for message in audit.issues
@@ -288,6 +309,63 @@ def _run_table_totals(model: Any, result: dict[str, Any]) -> None:
         )
 
 
+def _run_revision_checks(
+    document: Any, result: dict[str, Any], previous: Path | None, locked: Path | None
+) -> None:
+    """Fill ``text_changes`` and ``locked_text`` when their files were given.
+
+    Both compare shown text only and, like the content checks, never change
+    ``ok``: a file that cannot be read or checked sets the entry's status to
+    ``failed`` and is recorded under ``content_check_errors``, so an empty
+    list is never mistaken for a comparison that found nothing.
+
+    Args:
+        document: The saved DOCX, open for reading.
+        result: The runner's result.
+        previous: The earlier DOCX to compare the shown text with, if any.
+        locked: The text file of locked paragraphs, if any.
+    """
+    import content_checks
+
+    if previous is not None:
+        entry = result["text_changes"]
+        entry.update({"status": "failed", "path": str(previous)})
+        try:
+            entry["sha256"] = _sha256(previous)
+            from docx import Document
+
+            from docx_audit import audit_file
+
+            unsafe = [
+                issue
+                for issue in audit_file(str(previous)).issues
+                if issue.startswith("XML part cannot be read safely")
+            ]
+            if unsafe:
+                raise ValueError("; ".join(unsafe))
+            entry["changes"] = content_checks.text_changes(Document(str(previous)), document)
+            entry["status"] = "compared"
+        except Exception as exc:  # an advisory list never decides `ok`
+            result["content_check_errors"].append(
+                {"check": "text_changes", "code": type(exc).__name__, "message": str(exc)}
+            )
+    if locked is not None:
+        entry = result["locked_text"]
+        entry.update({"status": "failed", "path": str(locked)})
+        try:
+            entry["sha256"] = _sha256(locked)
+            from input_safety import read_input_file
+
+            entry["findings"], entry["checked"] = content_checks.locked_text(
+                document, read_input_file(locked).decode("utf-8-sig")
+            )
+            entry["status"] = "checked"
+        except Exception as exc:  # an advisory list never decides `ok`
+            result["content_check_errors"].append(
+                {"check": "locked_text", "code": type(exc).__name__, "message": str(exc)}
+            )
+
+
 class _JsonArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
         raise ValueError(message)
@@ -307,6 +385,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--profile")
     parser.add_argument("--expected-terms")
+    parser.add_argument("--previous-docx")
+    parser.add_argument("--locked-text")
     try:
         arguments = parser.parse_args(argv)
     except ValueError as exc:
@@ -325,6 +405,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         arguments.output_dir,
         arguments.profile,
         arguments.expected_terms,
+        arguments.previous_docx,
+        arguments.locked_text,
     )
     # ASCII-escaped JSON is lossless, even when a Windows caller captures a legacy code page.
     print(json.dumps(result, ensure_ascii=True))

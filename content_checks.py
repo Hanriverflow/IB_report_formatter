@@ -31,13 +31,22 @@ Changelog (office-letter notation and defined names, hangeul-gosu review H3, H4)
       definition reads only the text after the previous one, and reuses are
       found through one tree of the names' characters, no name longer than 60
       characters.
+
+Changelog (changes between two renders and locked wording, hangeul-gosu review H6):
+    - `text_changes` lists where the shown text of two documents differs:
+      changed, added and removed paragraphs, by part. Formatting is not
+      compared. Paragraphs are matched on those that occur once in both
+      documents (no `difflib`, whose matching is quadratic).
+    - `locked_text` lists the paragraphs of a locked-wording text that the
+      document does not show, whitespace aside.
 """
 
 import bisect
 import itertools
 import re
 import unicodedata
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 from docx.document import Document as DocxDocument
@@ -98,13 +107,14 @@ def _code_font(doc: DocxDocument) -> str | None:
 
 
 def _body_paragraphs(
-    doc: DocxDocument, code_font: str | None
+    doc: DocxDocument, code_font: str | None, read_panels: bool = False
 ) -> list[tuple[str, list[bool], str | None]]:
     """Each main-body paragraph's shown text, code flags and the last heading.
 
     Args:
         doc: Open document to read without modifying it.
         code_font: The font that marks inline code, or None.
+        read_panels: Whether code panels are read too (`_visible_paragraphs`).
 
     Returns:
         The paragraph's visible text, one code flag per character, and the
@@ -114,7 +124,7 @@ def _body_paragraphs(
     styles = _StyleLookup(doc)
     result: list[tuple[str, list[bool], str | None]] = []
     heading: str | None = None
-    for paragraph, text, code in _visible_paragraphs(doc.element.body, code_font):
+    for paragraph, text, code in _visible_paragraphs(doc.element.body, code_font, read_panels):
         style = styles.paragraph_style(Paragraph(paragraph, doc))
         if style is not None and style.name.startswith("Heading "):
             heading = " ".join(text.replace(_OBJECT, "").split()) or heading
@@ -144,7 +154,9 @@ def _plain_paragraphs(doc: DocxDocument) -> list[tuple[str, list[bool], str | No
     return result
 
 
-def _visible_paragraphs(root: Any, code_font: str | None) -> list[tuple[Any, str, list[bool]]]:
+def _visible_paragraphs(
+    root: Any, code_font: str | None, read_panels: bool = False
+) -> list[tuple[Any, str, list[bool]]]:
     """Each paragraph's visible text in document order, and which characters are code.
 
     Run content is decoded as the term audit decodes it (`_run_content_text`).
@@ -156,11 +168,14 @@ def _visible_paragraphs(root: Any, code_font: str | None) -> list[tuple[Any, str
     Args:
         root: The root element of the part (or the main body).
         code_font: The font that marks inline code, or None when it does not.
+        read_panels: Whether the text of code panels is read too. The checks
+            that judge wording leave it out; a comparison of two documents
+            reads it, since a changed code line is a change a reader sees.
 
     Returns:
         The paragraph element, its visible text and one code flag per character.
     """
-    code_panels = set(_code_panels(root))
+    code_panels = set() if read_panels else set(_code_panels(root))
     paragraphs: dict[Any, list[tuple[str, bool]]] = {}
     stack: list[dict[str, Any]] = []
     # Each run's properties are read once, however many children it has.
@@ -1716,3 +1731,325 @@ def _checked_name(name: str) -> str | None:
 def _balanced_tail(word: str) -> bool:
     """Whether a word ends with a parenthesis it opens itself (`가나다제일차(유)`)."""
     return word.endswith(")") and not word.startswith("(") and word.count("(") == word.count(")")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# CHANGES BETWEEN TWO RENDERS AND LOCKED WORDING (H6)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Rounds of matching inside the stretches still unmatched; each round reads
+# every paragraph at most once, so the comparison stays near linear.
+_MATCH_ROUNDS = 8
+# A locked paragraph shorter than this, whitespace aside, would be found in
+# almost any document and is not checked.
+_LOCKED_MIN_CHARS = 8
+_LOCKED_MAX_PARAGRAPHS = 2000
+# Paragraphs tried as the nearest one to a locked paragraph that is missing.
+_NEAREST_CANDIDATES = 20
+
+ShownParts = dict[str, list[tuple[str, str | None]]]
+
+
+def _shown_parts(doc: DocxDocument) -> ShownParts:
+    """Every part's shown paragraphs, in the order a reader meets them.
+
+    The text is read as the other checks read it (`_visible_paragraphs`: no
+    field instructions, table-of-contents results, hidden or deleted text),
+    inline code and code panels included, without note marks, pictures (U+FFFC) and the characters
+    Word shows as nothing, and without spaces at its ends. Empty paragraphs
+    are left out. Header and footer paragraphs are listed once for the same
+    text, however many sections repeat them.
+
+    Args:
+        doc: Open document to read without modifying it.
+
+    Returns:
+        Part label (`body`, `footnotes`, `endnotes`, `header`, `footer`) to
+        its paragraphs: the text and, in the body, the last heading up to it.
+    """
+    code_font = _code_font(doc)
+    shown: ShownParts = {"body": []}
+    for text, _, heading in _body_paragraphs(doc, code_font, read_panels=True):
+        text = _plain_text(text)
+        if text:
+            shown["body"].append((text, heading))
+    parts = sorted(
+        (
+            (list(_MARKER_PARTS).index(part.content_type), str(part.partname), part)
+            for part in doc.part.package.parts
+            if part.content_type in _MARKER_PARTS
+        ),
+        key=lambda item: (item[0], item[1]),
+    )
+    repeated: set[tuple[str, str]] = set()
+    for _, _, part in parts:
+        root = getattr(part, "element", None)
+        if root is None:
+            root = _parse_xml_part(part.blob)
+            if root is None:
+                continue
+        label = _MARKER_PARTS[part.content_type]
+        paragraphs = shown.setdefault(label, [])
+        for _, text, _ in _visible_paragraphs(root, code_font, read_panels=True):
+            text = _plain_text(text)
+            if not text:
+                continue
+            if label in ("header", "footer"):
+                if (label, text) in repeated:
+                    continue
+                repeated.add((label, text))
+            paragraphs.append((text, None))
+    return shown
+
+
+def _plain_text(text: str) -> str:
+    """Shown text without object marks and zero-width characters, ends trimmed."""
+    if _OBJECT in text or not _ZERO_WIDTH.isdisjoint(text):
+        text = "".join(
+            character for character in text if character != _OBJECT and character not in _ZERO_WIDTH
+        )
+    return text.strip()
+
+
+def text_changes(previous: DocxDocument, current: DocxDocument) -> list[dict[str, Any]]:
+    """List where the shown text of two documents differs (review H6).
+
+    A request to revise part of a document is checked against this list: what
+    is not listed reads the same in both. Only text is compared, paragraph by
+    paragraph and part by part (`_shown_parts`); a change of formatting, a
+    moved page break or a picture is not listed. Paragraphs equal in both
+    documents are matched first on those that occur once in each
+    (`_differences`), so a paragraph moved elsewhere is listed as removed in
+    one place and added in the other.
+
+    Args:
+        previous: The earlier document, read without modifying it.
+        current: The later document, read without modifying it.
+
+    Returns:
+        One entry per stretch that differs, in the order of the later
+        document within each part: `kind` (`changed`, `added` or `removed`),
+        `part`, `heading` (the last body heading up to the stretch, in the
+        later document, or in the earlier one for a removal), `before` and
+        `after` (the paragraphs of each document). Where one paragraph
+        replaces one, `changed_from` and `changed_to` hold the text between
+        the start and the end the two share.
+    """
+    old_parts, new_parts = _shown_parts(previous), _shown_parts(current)
+    found: list[dict[str, Any]] = []
+    for label in ("body", *_MARKER_PARTS.values()):
+        old, new = old_parts.get(label, []), new_parts.get(label, [])
+        old_texts = [text for text, _ in old]
+        new_texts = [text for text, _ in new]
+        for old_start, old_end, new_start, new_end in _differences(old_texts, new_texts):
+            before, after = old_texts[old_start:old_end], new_texts[new_start:new_end]
+            if after:
+                heading = new[new_start][1]
+            else:
+                heading = old[old_start][1]
+            change: dict[str, Any] = {
+                "kind": "changed" if before and after else ("added" if after else "removed"),
+                "part": label,
+                "heading": heading,
+                "before": before,
+                "after": after,
+            }
+            if len(before) == 1 and len(after) == 1:
+                change["changed_from"], change["changed_to"] = _differing_middle(
+                    before[0], after[0]
+                )
+            found.append(change)
+    return found
+
+
+def _differences(old: Sequence[str], new: Sequence[str]) -> list[tuple[int, int, int, int]]:
+    """The stretches where two lists of paragraphs differ.
+
+    Equal starts and ends are set aside; of the rest, the paragraphs that
+    occur exactly once in each list and stand in the same order are matched
+    (`_anchors`), and each stretch between two matches is read the same way,
+    at most `_MATCH_ROUNDS` times. A stretch left with no such paragraph is
+    one difference. Every round reads each paragraph at most once.
+
+    Args:
+        old: The earlier paragraphs.
+        new: The later paragraphs.
+
+    Returns:
+        `(old start, old end, new start, new end)` of each difference, in
+        order; one of the two ranges may be empty.
+    """
+    found: list[tuple[int, int, int, int]] = []
+    pending = [(0, len(old), 0, len(new), 0)]
+    while pending:
+        old_start, old_end, new_start, new_end, depth = pending.pop()
+        while old_start < old_end and new_start < new_end and old[old_start] == new[new_start]:
+            old_start += 1
+            new_start += 1
+        while old_start < old_end and new_start < new_end and old[old_end - 1] == new[new_end - 1]:
+            old_end -= 1
+            new_end -= 1
+        if old_start == old_end and new_start == new_end:
+            continue
+        anchors: list[tuple[int, int]] = []
+        if old_start < old_end and new_start < new_end and depth < _MATCH_ROUNDS:
+            anchors = _anchors(old, old_start, old_end, new, new_start, new_end)
+        if not anchors:
+            found.append((old_start, old_end, new_start, new_end))
+            continue
+        for old_index, new_index in anchors:
+            pending.append((old_start, old_index, new_start, new_index, depth + 1))
+            old_start, new_start = old_index + 1, new_index + 1
+        pending.append((old_start, old_end, new_start, new_end, depth + 1))
+    return sorted(found, key=lambda item: (item[2], item[0]))
+
+
+def _anchors(
+    old: Sequence[str],
+    old_start: int,
+    old_end: int,
+    new: Sequence[str],
+    new_start: int,
+    new_end: int,
+) -> list[tuple[int, int]]:
+    """Paragraphs that occur once in each range, kept in the longest common order.
+
+    Returns:
+        `(old index, new index)` pairs, rising in both.
+    """
+    old_count = Counter(old[index] for index in range(old_start, old_end))
+    new_place: dict[str, int] = {}
+    new_count: Counter[str] = Counter()
+    for index in range(new_start, new_end):
+        new_count[new[index]] += 1
+        new_place[new[index]] = index
+    pairs = [
+        (index, new_place[old[index]])
+        for index in range(old_start, old_end)
+        if old_count[old[index]] == 1 and new_count.get(old[index]) == 1
+    ]
+    # The longest run of pairs whose new index rises (patience sorting).
+    tails: list[int] = []
+    tail_pairs: list[int] = []
+    back: list[int] = []
+    for number, (_, new_index) in enumerate(pairs):
+        place = bisect.bisect_left(tails, new_index)
+        if place == len(tails):
+            tails.append(new_index)
+            tail_pairs.append(number)
+        else:
+            tails[place] = new_index
+            tail_pairs[place] = number
+        back.append(tail_pairs[place - 1] if place else -1)
+    chain: list[tuple[int, int]] = []
+    number = tail_pairs[-1] if tail_pairs else -1
+    while number != -1:
+        chain.append(pairs[number])
+        number = back[number]
+    chain.reverse()
+    return chain
+
+
+def _differing_middle(before: str, after: str) -> tuple[str, str]:
+    """What is left of two texts without the start and the end they share."""
+    limit = min(len(before), len(after))
+    start = 0
+    while start < limit and before[start] == after[start]:
+        start += 1
+    end = 0
+    while end < limit - start and before[len(before) - 1 - end] == after[len(after) - 1 - end]:
+        end += 1
+    return before[start : len(before) - end], after[start : len(after) - end]
+
+
+def locked_text(doc: DocxDocument, wording: str) -> tuple[list[dict[str, Any]], int]:
+    """List the locked paragraphs a document does not show (review H6).
+
+    `wording` holds one paragraph a line, as Word shows it (plain text, no
+    Markdown); blank lines separate nothing and are skipped. A paragraph is
+    present when one shown paragraph of the document holds it, whitespace
+    aside (a line break, a tab, an ordinary or no-break space), so a clause
+    wrapped differently in the two files still matches. Characters are
+    compared as shown: no folding of case, digits or marks.
+
+    Args:
+        doc: Open document to read without modifying it.
+        wording: The locked paragraphs, one a line.
+
+    Returns:
+        The findings and the number of paragraphs checked. A finding has
+        `kind` (`missing`, or `too_short` for a paragraph of fewer than
+        `_LOCKED_MIN_CHARS` characters, which is not checked), `line` (its
+        one-based line in `wording`) and `text`. A missing paragraph has
+        `nearest`: the shown paragraph that shares the longest start and end
+        with it (part, heading and text), with `locked_part` and `shown_part`,
+        what the two do not share; or None when no paragraph starts or ends
+        as it does.
+
+    Raises:
+        ValueError: `wording` holds more than `_LOCKED_MAX_PARAGRAPHS`
+            paragraphs.
+    """
+    lines = [
+        (number, line.strip())
+        for number, line in enumerate(wording.lstrip("\ufeff").splitlines(), 1)
+        if line.strip()
+    ]
+    if len(lines) > _LOCKED_MAX_PARAGRAPHS:
+        raise ValueError(
+            f"The locked text holds {len(lines):,} paragraphs; "
+            f"at most {_LOCKED_MAX_PARAGRAPHS:,} are checked"
+        )
+    shown: list[tuple[str, str, str | None, str]] = []
+    for label, paragraphs in _shown_parts(doc).items():
+        for text, heading in paragraphs:
+            shown.append((_squeezed(text), label, heading, text))
+    whole = {squeezed for squeezed, _, _, _ in shown}
+    # A line break cannot be in a squeezed paragraph: no match runs across two.
+    joined = "\n".join(squeezed for squeezed, _, _, _ in shown)
+    starts: dict[str, list[int]] = {}
+    ends: dict[str, list[int]] = {}
+    for index, (squeezed, _, _, _) in enumerate(shown):
+        if len(squeezed) >= _LOCKED_MIN_CHARS:
+            for keys, key in (
+                (starts, squeezed[:_LOCKED_MIN_CHARS]),
+                (ends, squeezed[-_LOCKED_MIN_CHARS:]),
+            ):
+                places = keys.setdefault(key, [])
+                if len(places) < _NEAREST_CANDIDATES:
+                    places.append(index)
+    found: list[dict[str, Any]] = []
+    checked = 0
+    for number, line in lines:
+        locked = _squeezed(_plain_text(line))
+        if len(locked) < _LOCKED_MIN_CHARS:
+            found.append({"kind": "too_short", "line": number, "text": line})
+            continue
+        checked += 1
+        if locked in whole or locked in joined:
+            continue
+        finding: dict[str, Any] = {"kind": "missing", "line": number, "text": line, "nearest": None}
+        candidates = [
+            *starts.get(locked[:_LOCKED_MIN_CHARS], []),
+            *ends.get(locked[-_LOCKED_MIN_CHARS:], []),
+        ]
+        best: tuple[int, int] | None = None
+        for index in candidates:
+            locked_part, shown_part = _differing_middle(locked, shown[index][0])
+            shared = len(locked) - len(locked_part)
+            if best is None or shared > best[0]:
+                best = (shared, index)
+                finding["locked_part"], finding["shown_part"] = locked_part, shown_part
+        if best is not None:
+            _, label, heading, text = shown[best[1]]
+            finding["nearest"] = {"part": label, "heading": heading, "text": text}
+        found.append(finding)
+    return found, checked
+
+
+def _squeezed(text: str) -> str:
+    """A text without its whitespace, decomposed Hangul composed as Word draws it."""
+    text = "".join(text.split())
+    if _JAMO_RE.search(text):
+        text = _JAMO_RE.sub(lambda jamo: unicodedata.normalize("NFC", jamo.group()), text)
+    return text
