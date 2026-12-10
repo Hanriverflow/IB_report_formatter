@@ -8,6 +8,7 @@ Each seeded marker is asserted on its own, never as a count alone.
 """
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -363,6 +364,26 @@ def test_headers_and_footers_are_listed_once_for_the_same_text() -> None:
         ("[쪽 표시 확인]", "footer"),
         ("[쪽 표시 확인]", "footer"),
     ]
+
+
+def test_a_header_of_many_markers_is_read_in_linear_time() -> None:
+    # Each header marker was compared with every marker listed so far: 32,000
+    # different markers in a header took 31 seconds.
+    count = 40000
+    text = " ".join(f"○○ {index}" for index in range(count))
+    doc = body_document(text_run("[본문 확인]"))
+    doc.sections[0].header.paragraphs[0].text = text
+    doc.add_section()
+    doc.sections[1].header.is_linked_to_previous = False
+    doc.sections[1].header.paragraphs[0].text = text
+    started = time.perf_counter()
+    found = unresolved_markers(doc)
+    assert time.perf_counter() - started < 10
+    # The second section repeats the first one's header: listed once.
+    assert [item["part"] for item in found] == ["body"] + ["header"] * count
+    assert found[1]["context"] == "○○ 0 ○○ 1 ○○ 2 ○○ 3 ○○ 4 ○○ 5 ○○…"
+    assert found[-1]["marker"] == "○○"
+    assert found[-1]["context"] == "…95 ○○ 39996 ○○ 39997 ○○ 39998 ○○ 39999"
 
 
 def test_reading_changes_nothing(tmp_path: Path) -> None:

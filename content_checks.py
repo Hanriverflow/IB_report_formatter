@@ -13,6 +13,8 @@ Changelog (unresolved markers, hangeul-gosu review H1):
     - All three checks read decomposed Hangul (conjoining jamo) composed, as
       Word draws it; a marker in full-width brackets counts, and a bracket
       is read only when it closes (linear time).
+    - Header and footer markers already listed are kept in a set: a header
+      of many different markers took quadratic time.
 
 Changelog (office-letter notation and defined names, hangeul-gosu review H3, H4):
     - `office_notation` lists dates, times, amounts and attachment lines of an
@@ -370,6 +372,9 @@ def unresolved_markers(doc: DocxDocument) -> list[Finding]:
         ),
         key=lambda item: (item[0], item[1]),
     )
+    # Header and footer markers listed so far, by part, marker and context: a
+    # set, so that a header of many markers is read in linear time.
+    repeated: set[tuple[str, str | None, str | None]] = set()
     for _, _, part in parts:
         root = getattr(part, "element", None)
         if root is None:
@@ -379,8 +384,11 @@ def unresolved_markers(doc: DocxDocument) -> list[Finding]:
         label = _MARKER_PARTS[part.content_type]
         for _, text, code in _visible_paragraphs(root, code_font):
             for marker in _markers_in(text, code, label, None):
-                if label in ("header", "footer") and marker in found:
-                    continue
+                if label in ("header", "footer"):
+                    key = (label, marker["marker"], marker["context"])
+                    if key in repeated:
+                        continue
+                    repeated.add(key)
                 found.append(marker)
     return found
 

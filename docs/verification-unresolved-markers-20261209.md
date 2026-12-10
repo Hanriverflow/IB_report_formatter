@@ -4,6 +4,8 @@
 
 > 후속(같은 날): HD3이 '실행기 결과 JSON만'으로 정해져, H3·H4를 더하면서 `unresolved_markers`와 보이는 글 읽기를 새 모듈 `content_checks.py`로 옮겼다. 동작은 같지만 하나가 바뀌었다. 같은 각주를 두 번째부터 가리킨 곳(`NOTEREF` 필드)의 번호를 첫 참조처럼 각주 표시(U+FFFC)로 읽는다. 그래서 `marker`와 `context`에 그 번호가 나오지 않는다(`tests/test_unresolved_markers.py`의 `test_a_footnote_referenced_again_reads_as_a_note_mark`). 아래 '새 모듈은 만들지 않았다'는 이 커밋 때의 기록이다. 기록: [verification-content-checks-20261209.md](verification-content-checks-20261209.md).
 
+> 후속(2026-12-10, PR 검토): 머리글·바닥글의 표시마다 그때까지 나열한 표시 전체와 비교해, 서로 다른 표시가 많은 머리글에서 시간이 표시 수의 제곱으로 늘었다. `company:` 값에 `○○ 0 ○○ 1 …`을 넣어 렌더한 문서에서 표시 4,000개에 0.38초, 16,000개에 8.41초, 32,000개(395 KB)에 31.06초였다. 이제 이미 나열한 머리글·바닥글 표시를 부분·표시·앞뒤 글의 집합으로 기억한다. 같은 문서에서 0.02초, 0.06초, 0.11초이고 128,000개(1,641 KB)에 0.40초다. 나열하는 항목과 차례는 같다. `test_a_header_of_many_markers_is_read_in_linear_time`은 수정 전 코드로 96초가 걸려 실패한다.
+
 ## 요약
 
 **목표.** 작성 스킬은 모르는 조건을 `[확인 필요: 항목]`으로 남기게 하지만, 남은 표시를 세는 도구가 없었다. 검토의 재현 문서는 `ok: true`, 진단·구조 이슈·경고 0으로 통과했다. 이제 실행기(`scripts/agent_render.py`)가 렌더한 문서에서 읽은 표시를 `result.json`의 `unresolved_markers`에 나열한다. `ok`, 상태, 문서는 바뀌지 않는다.
@@ -77,6 +79,7 @@ Windows 11(10.0.26300), Python 3.12.12, pytest 9.0.2, python-docx 1.2.0, lxml 6.
 | `test_hidden_deleted_and_moved_away_text_is_not_read` | 숨김·삭제·이동은 세지 않고, `w:vanish w:val="0"`과 삽입은 센다 |
 | `test_only_the_read_branch_of_alternate_content_is_read` | 첫 `mc:Choice`만 읽는다 |
 | `test_headers_and_footers_are_listed_once_for_the_same_text` | 두 구역의 같은 머리글은 한 번, 글이 다른 바닥글은 두 번 |
+| `test_a_header_of_many_markers_is_read_in_linear_time` (2026-12-10) | 서로 다른 표시 40,000개가 든 머리글을 두 구역이 되풀이해도 10초 안에 읽고, 표시는 한 번씩 40,000건이 차례대로 나온다 |
 | `test_reading_changes_nothing` | 읽은 뒤 XML과 파일 바이트가 같다 |
 | `test_repository_samples_hold_no_unresolved_marker` (20건) | 저장소 샘플 전부에서 빈 목록(오탐 0) |
 
