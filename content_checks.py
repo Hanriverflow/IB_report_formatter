@@ -57,6 +57,8 @@ Changelog (identifier shapes, hangeul-gosu review H11, owner decision HD7):
       numbers a document shows, told from other numbers by their date, their
       seventh digit and their check digit, with the number masked. A
       corporate registration number is not listed.
+    - `mask_identifiers` masks those numbers wherever another list of the
+      runner's result quotes the document (2026-12-10).
 """
 
 import bisect
@@ -2441,7 +2443,8 @@ def identifier_shapes(doc: DocxDocument) -> list[dict[str, Any]]:
     is not listed; one that passes both is listed with `also_corporate`.
 
     The list never repeats a number: `masked` and `context` keep its first
-    two digits and its shape.
+    two digits and its shape. The other lists quote the document as well;
+    the runner passes them through `mask_identifiers` before it reports.
 
     Args:
         doc: Open document to read without modifying it.
@@ -2476,6 +2479,47 @@ def identifier_shapes(doc: DocxDocument) -> list[dict[str, Any]]:
                     }
                 )
     return found
+
+
+def mask_identifiers(value: Any) -> Any:
+    """A copy of a result value with every registration number it quotes masked.
+
+    The other lists quote the document's text (a marker's context, a changed
+    paragraph, the paragraph nearest to locked wording), so a number
+    `identifier_shapes` lists would be repeated there in full. Every string
+    of the value, at any depth, has the numbers that check lists masked as
+    that check masks them; a number it does not list stays as written.
+    Comparisons are made before this, on the text as shown. A change's
+    `changed_from` and `changed_to` are worked out again from the masked
+    paragraphs when masking altered them, since the piece that differs can
+    be the digits of a number with no shape left to recognise; a change that
+    lies inside a masked number leaves both empty.
+
+    Args:
+        value: A list, a mapping, a string or any other JSON value.
+
+    Returns:
+        The value with its strings masked; keys and other values as given.
+    """
+    if isinstance(value, str):
+        return _REGISTRATION_RE.sub(_masked_if_listed, value)
+    if isinstance(value, dict):
+        masked = {key: mask_identifiers(item) for key, item in value.items()}
+        if "changed_from" in value and any(
+            masked.get(side) != value.get(side) for side in ("before", "after")
+        ):
+            before, after = masked["before"], masked["after"]
+            masked["changed_from"], masked["changed_to"] = _differing_middle(before[0], after[0])
+        return masked
+    if isinstance(value, list):
+        return [mask_identifiers(item) for item in value]
+    return value
+
+
+def _masked_if_listed(number: re.Match[str]) -> str:
+    """The number masked when `identifier_shapes` lists it, else as written."""
+    digits = [unicodedata.digit(character) for character in number.group(1) + number.group(2)]
+    return number.group() if _registration_kind(digits) is None else _masked(number.group())
 
 
 def _masked(number: str) -> str:

@@ -469,3 +469,52 @@ def test_repository_samples_list_nothing(case) -> None:
         asset_roots=case.options.asset_roots,
     )
     assert table_totals(model)[0] == []
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# NOTE MARKS BESIDE AN AMOUNT (2026-12-10)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+NOTE = "\n\n[^1]: 가상 수치.\n"
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        "| 가 | 1,000 |\n| 나 | 200[^1] |\n| 합계 | 1,200 |",
+        "| 가 | 1,000[^1] |\n| 나 | 200 |\n| 합계 | 1,200 |",
+        "| 가 | 1,000 |\n| 나 | [^1]200 |\n| 합계 | 1,200 |",
+        "| 가 | 1,000 |\n| 나 | 200 [^1] |\n| 합계 | 1,200 |",
+        "| 가 | 1,000 |\n| 나 | 200 |\n| 합계 | 1,200[^1] |",
+        "| 가 | 1,000 |\n| 나 | (200)[^1] |\n| 합계 | 800[^1] |",
+        "| 가 | 1,000 |\n| 나 | **200**[^1] |\n| 합계 | **1,200** |",
+    ],
+)
+def test_a_footnote_mark_is_no_part_of_the_amount(tmp_path: Path, rows: str) -> None:
+    # `200[^1]` was read as 2001: the mark's run holds the note's number.
+    assert totals(tmp_path, document(rows) + NOTE) == ([], 1)
+
+
+def test_a_wrong_total_beside_a_footnote_mark_is_listed(tmp_path: Path) -> None:
+    # 3,001 is what the rows added up to while the mark was read as a digit.
+    rows = "| 가 | 1,000 |\n| 나 | 200[^1] |\n| 합계 | 3,001 |"
+    findings, checked = totals(tmp_path, document(rows) + NOTE)
+    assert brief(findings) == [("mismatch", 3, 2, "1,200")]
+    assert checked == 1  # compared, and found wrong
+
+
+@pytest.mark.parametrize(
+    ("cell", "text"),
+    [("400^2^", "400<sup>2</sup>"), ("400~2~", "400<sub>2</sub>")],
+)
+def test_a_raised_digit_beside_an_amount_is_not_read_into_it(
+    tmp_path: Path, cell: str, text: str
+) -> None:
+    # 400² or 400 with a legacy note mark, never 4002.
+    rows = f"| 가 | 1,000 |\n| 나 | {cell} |\n| 합계 | 5,002 |"
+    assert brief(totals(tmp_path, document(rows))[0]) == [("unreadable", 3, 2, text)]
+
+
+def test_a_wholly_raised_amount_is_read_as_before(tmp_path: Path) -> None:
+    rows = "| 가 | 1,000 |\n| 나 | ^200^ |\n| 합계 | 1,200 |"
+    assert totals(tmp_path, document(rows)) == ([], 1)

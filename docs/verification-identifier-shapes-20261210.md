@@ -16,7 +16,7 @@
 | 법인등록번호 | 검증 숫자로 가려 뺀다. 두 검증을 다 통과하면 `also_corporate`를 붙여 나열한다 | `법인등록번호`라는 글자로 가리지 않는다. 글자로 추측하지 않는다는 원칙이다 |
 | 검증 숫자가 틀린 번호 | 나열하지 않는다 | 지어낸 번호나 다른 숫자다. 다만 오타가 난 실제 번호도 빠진다(한계) |
 | 2020년 10월 이후 출생의 번호 | 검증 없이 나열한다(`check: none`) | 그때부터 뒷자리가 임의 숫자라 검증 숫자가 없다 |
-| 결과에 번호를 적는 법 | 앞 두 자리만 남기고 가린다(`90****-*******`). 앞뒤 글에서도 가린다 | 결과 파일과 로그가 번호를 다시 퍼뜨리면 안 된다 |
+| 결과에 번호를 적는 법 | 앞 두 자리만 남기고 가린다(`90****-*******`). 앞뒤 글에서도 가린다. 문서의 글을 싣는 다른 목록에서도 가린다(6절) | 결과 파일과 로그가 번호를 다시 퍼뜨리면 안 된다 |
 | 읽는 글 | 본문, 각주, 머리글, 바닥글. 코드도 읽는다 | 문장 점검과 달리 개인정보는 코드 안에 있어도 나간다 |
 
 **바꾼 것.**
@@ -98,3 +98,29 @@
 - **지우거나 가리지 않는다.** 문서는 쓴 그대로 나간다. 나열만 한다.
 - **저장소 검사는 하지 않았다.** 같은 판정을 CI에서 저장소의 샘플·테스트·문서에 돌리는 것은 따로 정할 일이다.
 - **다른 식별번호는 보지 않는다.** 여권번호, 운전면허번호, 사업자등록번호, 계좌번호, 전화번호는 HD7의 범위 밖이다.
+
+## 6. 다른 목록의 번호 가리기 (같은 날 고침)
+
+**결함.** 처음 구현은 `identifier_shapes` 항목 안에서만 번호를 가렸다. 문서의 글을 싣는 다른 목록에는 번호가 그대로 실렸다. [improvement-plan-20261210.md](improvement-plan-20261210.md)의 P2로 찾았다.
+
+| 문서 | 번호가 그대로 실렸던 곳 |
+|---|---|
+| 번호가 든 문단에 `[확인 필요: …]` 표시가 있다 | `unresolved_markers`의 `context` |
+| 번호가 든 문단을 고치고 `--previous-docx`로 견준다 | `text_changes`의 `before`, `after`. 번호 자체를 고치면 `changed_from`, `changed_to`에 바뀐 숫자 |
+
+**고친 것.** 실행기가 결과를 쓰고 돌려주기 직전에, 문서의 글을 싣는 목록 아홉 개(`unresolved_markers`, `office_notation`, `abbreviation_reuse`, `table_totals`, `prose_style`, `text_changes`, `locked_text`, `term_variants`, `required_items`)의 모든 글에서 `identifier_shapes`가 나열하는 번호를 같은 꼴로 가린다(`content_checks.mask_identifiers`). 견주기는 가리기 전의 글로 한다. `changed_from`, `changed_to`는 가린 문단에서 다시 구한다. 번호 안에서만 바뀐 경우 둘 다 빈 글이 되고, 항목은 남는다.
+
+**가리지 않는 것.** 경로, 해시, 진단, 렌더 경고는 그대로다. 파일과 설정을 이르는 글이지 문서의 글이 아니다. 검증을 통과하지 않아 나열되지 않는 번호도 그대로 실린다. 가리기가 실패하면 `content_check_errors`에 `identifier_masking`으로 적고 목록은 그대로 둔다.
+
+| 테스트 | 단정 |
+|---|---|
+| `test_a_marker_beside_a_number_does_not_repeat_it` | 표시의 앞뒤 글에 가린 꼴이 있고 결과 전체에 번호가 없다 |
+| `test_a_changed_paragraph_does_not_repeat_its_number` | 전·후 글이 가려지고, 바뀐 부분은 그대로 나오며, 앞선 파일의 경로는 가려지지 않는다 |
+| `test_a_change_inside_a_number_is_still_found` | 번호만 바뀐 문단이 `changed`로 나오고, 두 번호 어느 쪽도 결과에 없다 |
+| `test_every_quoting_list_masks_the_number` | 줄임말 재사용, 문장 규칙, 용어 묶음, 확정 문구(적은 줄과 가장 가까운 문단), 표 합계의 다섯 목록에 가린 꼴이 있고 번호가 없다 |
+| `test_a_number_that_is_not_listed_is_quoted_as_written` | 검증 숫자가 틀린 번호는 표시의 앞뒤 글에 그대로 나온다 |
+| `test_masking_that_fails_is_recorded_and_changes_nothing_else` | 가리기가 실패해도 `ok`와 목록이 그대로이고 오류가 적힌다 |
+
+모든 테스트는 실행기가 돌려준 결과와 `result.json`에 쓴 결과가 같은지도 본다.
+
+고친 뒤의 전체 테스트: 5,490 통과, 6 건너뜀, 3 예상 실패, 스냅숏 433 그대로(Windows 11, Python 3.12, 2026-12-10). 고치기 전(`34b108e`)은 5,467 통과였다.

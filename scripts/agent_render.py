@@ -58,6 +58,8 @@ Changelog (identifier shapes, hangeul-gosu review H11, owner decision HD7):
     - `identifier_shapes` lists the resident and foreigner registration
       numbers the rendered document shows, masked, with their place. It
       never changes `ok` or the document.
+    - Every list that quotes the document has those numbers masked before the
+      result is written and returned (2026-12-10).
 """
 
 import argparse
@@ -291,6 +293,7 @@ def render_document(
         result["diagnostics"].append({"code": code, "message": str(exc)})
         if rejection_types:
             result["diagnostics"].extend(_rejection_diagnostics(exc))
+    _mask_quoted_identifiers(result)
     if owned_directory is not None:
         try:
             with (owned_directory / "result.json").open("x", encoding="utf-8") as stream:
@@ -325,6 +328,46 @@ def _run_content_checks(document: Any, result: dict[str, Any]) -> None:
             result["content_check_errors"].append(
                 {"check": name, "code": type(exc).__name__, "message": str(exc)}
             )
+
+
+# Lists that quote the document's text, and for an entry the key that holds its list.
+_QUOTING_LISTS: dict[str, str | None] = {
+    "unresolved_markers": None,
+    "office_notation": None,
+    "abbreviation_reuse": None,
+    "table_totals": None,
+    "prose_style": None,
+    "text_changes": "changes",
+    "locked_text": "findings",
+    "term_variants": "findings",
+    "required_items": "findings",
+}
+
+
+def _mask_quoted_identifiers(result: dict[str, Any]) -> None:
+    """Mask registration numbers in every list of the result that quotes the document.
+
+    `identifier_shapes` reports a number masked; without this the same number
+    stood in full in a marker's context or a changed paragraph. Paths, hashes,
+    diagnostics and render warnings are left as they are: they name files and
+    settings, not the document's text. A failure is recorded like a failing
+    check and leaves the lists as they were.
+
+    Args:
+        result: The runner's result, about to be written and returned.
+    """
+    try:
+        import content_checks
+
+        for name, key in _QUOTING_LISTS.items():
+            if key is None:
+                result[name] = content_checks.mask_identifiers(result[name])
+            else:
+                result[name][key] = content_checks.mask_identifiers(result[name][key])
+    except Exception as exc:  # reporting goes on; `ok` is not decided here
+        result["content_check_errors"].append(
+            {"check": "identifier_masking", "code": type(exc).__name__, "message": str(exc)}
+        )
 
 
 def _run_table_totals(model: Any, result: dict[str, Any]) -> None:

@@ -960,8 +960,14 @@ def _schedule_cell_text(cell: TableCell) -> str:
 
     Text raised or lowered by an HTML `<sup>`/`<sub>` pair keeps its tags, so
     `10<sup>2</sup>` cannot be read as the amount 102 and is reported as
-    unreadable, as it was before such pairs were drawn. Every other run is
-    read as before.
+    unreadable, as it was before such pairs were drawn.
+
+    A footnote mark (`200[^1]`, `[^1]200`) is no part of the amount and is
+    left out: its run holds the note's number, which read `200[^1]` as 2001
+    (2026-12-10). Text raised or lowered by `^…^` or `~…~` beside other text
+    (`400^2^`) keeps a tag like an HTML pair, for the same reason: it shows
+    400², or 400 with a legacy note mark, never 4002. A cell that is one
+    raised or lowered run alone is read as before.
 
     Args:
         cell: A body cell after term substitution.
@@ -969,9 +975,12 @@ def _schedule_cell_text(cell: TableCell) -> str:
     Returns:
         The text passed to the arithmetic check.
     """
+    shown = [run for run in cell.runs if run.footnote_id is None]
+    beside = len([run for run in shown if run.text.strip()]) > 1
     pieces: list[str] = []
-    for run in cell.runs:
-        if isinstance(run, ScriptRun):
+    for run in shown:
+        raised = run.superscript or run.subscript
+        if isinstance(run, ScriptRun) or (raised and beside and run.text.strip()):
             tag = "sup" if run.superscript else "sub"
             pieces.append(f"<{tag}>{run.text}</{tag}>")
         else:

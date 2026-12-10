@@ -411,3 +411,31 @@ def test_invalid_schedule_specs_are_rejected(spec) -> None:
     source = _schedule(spec=spec)
     with pytest.raises(ValueError, match="schedule"):
         MarkdownParser().parse(source)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# NOTE MARKS BESIDE A SCHEDULE AMOUNT (2026-12-10)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def _with_cell(row: int, column: int, text: str) -> str:
+    rows = [list(item) for item in GOOD_ROWS]
+    rows[row][column] = text
+    return _schedule(rows=[tuple(item) for item in rows]) + "\n[^1]: 가상 각주.\n"
+
+
+@pytest.mark.parametrize(
+    ("row", "column", "text"),
+    [(3, 1, "75[^1]"), (3, 1, "[^1]75"), (3, 2, "225[^1]"), (0, 0, "0[^1]"), (6, 2, "-[^1]")],
+)
+def test_a_footnote_mark_in_a_schedule_cell_is_no_part_of_the_amount(
+    row: int, column: int, text: str
+) -> None:
+    # `75[^1]` was read as 751 and a consistent schedule was rejected.
+    assert _schedule_warnings(_with_cell(row, column, text)) == _schedule_warnings(_schedule())
+
+
+def test_a_wrong_schedule_amount_beside_a_footnote_mark_is_still_reported() -> None:
+    warnings = _schedule_warnings(_with_cell(3, 1, "70[^1]"))
+    assert any("row 4" in warning and "70" in warning for warning in warnings), warnings
+    assert not any("701" in warning for warning in warnings), warnings

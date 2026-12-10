@@ -126,3 +126,30 @@ Windows 11(10.0.26300), Python 3.12.12, pytest 9.0.2, python-docx 1.2.0. 시작�
 - **범위가 빈 합계 행은 `not_a_sum`이다.** 부문 합계 뒤의 총합계를 모두 `total_rows`에 적으면 총합계는 더할 행이 없다. 부문 합계를 `subtotal_rows`에 적으면 총합계가 상세 행의 합과 견주어진다.
 - 표 사양이 세는 표만 읽는다. 콜아웃(`>`) 안에 쓴 표 모양의 글은 표 요소가 아니므로 대상이 아니다.
 - 실제 IB 문서 묶음에서의 오탐률은 재지 않았다.
+
+## 5. 각주 표시가 붙은 금액 (같은 날 고침)
+
+**결함.** 금액 뒤나 앞에 각주 표시가 있으면 그 번호가 금액에 붙어 읽혔다. 칸의 글을 런마다 이어 붙였는데, 각주 표시의 런이 각주 번호를 글로 갖고 있기 때문이다. [improvement-plan-20261210.md](improvement-plan-20261210.md)의 P1로 찾았다. 기존 `schedule` 검사도 같은 함수(`document_profiles._schedule_cell_text`)로 칸을 읽어 같은 결함이 있었다.
+
+| 표(`total_rows: [3]`) | 고치기 전 | 고친 뒤 |
+|---|---|---|
+| `1,000`, `200[^1]`, 합계 `1,200` | `mismatch`(합 3,001) | 0건 |
+| `1,000`, `200[^1]`, 합계 `3,001` | 0건, 검산한 것으로 셈 | `mismatch`(합 1,200) |
+| `1,000[^1]`, `200`, 합계 `1,200` | `unreadable`(`1,0001`) | 0건 |
+| `1,000`, `200`, 합계 `1,200[^1]` | `not_a_sum` | 0건 |
+| 맞는 상환표의 상환액 하나를 `75[^1]`로 | 경고 넷, strict 거부 | 각주 없는 상환표와 같다 |
+
+**고친 것.** 각주 표시의 런(`footnote_id`가 있는 런)은 금액을 읽을 때 뺀다. 문서는 바뀌지 않는다. 다른 글 옆에 `^…^`나 `~…~`로 올리거나 내린 글(`400^2^`)은 HTML `<sup>` 쌍처럼 태그를 붙여 읽지 못하는 것으로 알린다. 전에는 4002로 읽었다. 칸 전체가 올린 글 하나뿐이면 전처럼 읽는다.
+
+**남은 한계.** IB 프로파일에서 옛 방식 각주 표시(`400^1^`)를 금액 옆에 쓰면 금액으로 읽지 않고 `unreadable`로 알린다. 그 표시가 각주인지 제곱인지는 모델에서 알 수 없다. `[^1]`로 쓰면 읽는다.
+
+| 테스트 | 단정 |
+|---|---|
+| `test_a_footnote_mark_is_no_part_of_the_amount`(7건) | 표시가 뒤, 앞, 빈칸 뒤, 합계 칸, 괄호 음수 뒤, 굵은 금액 뒤에 있어도 0건이고 검산한 칸이 1이다 |
+| `test_a_wrong_total_beside_a_footnote_mark_is_listed` | 전에 지나가던 `3,001`이 `mismatch`(합 1,200)로 나온다 |
+| `test_a_raised_digit_beside_an_amount_is_not_read_into_it`(2건) | `400^2^`, `400~2~`가 `unreadable`이다 |
+| `test_a_wholly_raised_amount_is_read_as_before` | `^200^`만 든 칸은 200으로 읽는다 |
+| `test_a_footnote_mark_in_a_schedule_cell_is_no_part_of_the_amount`(5건, `tests/test_numeric_checks.py`) | 상환액, 잔액, 회차, 줄표 칸의 각주 표시가 상환표의 경고를 바꾸지 않는다 |
+| `test_a_wrong_schedule_amount_beside_a_footnote_mark_is_still_reported` | 틀린 상환액은 각주가 붙어도 그 값으로 알린다 |
+
+고친 뒤의 전체 테스트: 5,490 통과, 6 건너뜀, 3 예상 실패, 스냅숏 433 그대로(Windows 11, Python 3.12, 2026-12-10). 고치기 전(`34b108e`)은 5,467 통과였다.

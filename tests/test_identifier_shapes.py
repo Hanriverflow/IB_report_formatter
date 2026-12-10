@@ -255,6 +255,136 @@ def test_no_repository_sample_is_listed(tmp_path: Path) -> None:
         assert identifier_shapes(Document(str(path))) == [], path.name
 
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# THE OTHER LISTS OF THE RESULT (2026-12-10)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def quoted(tmp_path: Path, body: str, front: str = FRONT, **options: str) -> dict:
+    """The runner's result for a document, with any option files written beside it."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    source = tmp_path / "doc.md"
+    source.write_text(front + body, encoding="utf-8")
+    paths = {}
+    for key, text in options.items():
+        if key == "previous_docx":
+            paths[key] = text
+            continue
+        file = tmp_path / (key + (".json" if key == "document_checks" else ".txt"))
+        file.write_text(text, encoding="utf-8")
+        paths[key] = str(file)
+    result = render_document(str(source), str(tmp_path / "render"), **paths)
+    assert result["ok"], result["diagnostics"]
+    assert result["content_check_errors"] == []
+    # What the runner returns is what it wrote.
+    written = json.loads(Path(result["output"]["path"]).with_name("result.json").read_text("utf-8"))
+    assert written == json.loads(json.dumps(result, ensure_ascii=False))
+    return result
+
+
+def nowhere(result: dict, number: str) -> None:
+    text = json.dumps(result, ensure_ascii=False)
+    assert number not in text
+    assert number.replace("-", "") not in text
+    assert number[7:] not in text  # the seven digits that tell the person
+
+
+def test_a_marker_beside_a_number_does_not_repeat_it(tmp_path: Path) -> None:
+    number = not_corporate("900101", "1")
+    result = quoted(tmp_path, f"대표자 번호는 {number}이다 [확인 필요: 삭제 여부].\n")
+    (marker,) = result["unresolved_markers"]
+    assert "90****-*******" in marker["context"]
+    assert len(result["identifier_shapes"]) == 1
+    nowhere(result, number)
+
+
+def test_a_changed_paragraph_does_not_repeat_its_number(tmp_path: Path) -> None:
+    number = not_corporate("900101", "1")
+    old = quoted(tmp_path / "old", f"대표자 번호는 {number}이다. 주소는 가상이다.\n")
+    new = quoted(
+        tmp_path / "new",
+        f"대표자 번호는 {number}이다. 주소는 가상으로 적었다.\n",
+        previous_docx=old["output"]["path"],
+    )
+    (change,) = new["text_changes"]["changes"]
+    assert "90****-*******" in change["before"][0] and "90****-*******" in change["after"][0]
+    assert (change["changed_from"], change["changed_to"]) == ("이", "으로 적었")
+    assert new["text_changes"]["path"] == old["output"]["path"]  # a path is not masked
+    nowhere(new, number)
+
+
+def test_a_change_inside_a_number_is_still_found(tmp_path: Path) -> None:
+    # The comparison reads the text as shown; only the report is masked.
+    one, two = not_corporate("900101", "1"), not_corporate("900101", "2")
+    old = quoted(tmp_path / "old", f"대표자 번호는 {one}이다.\n")
+    new = quoted(
+        tmp_path / "new", f"대표자 번호는 {two}이다.\n", previous_docx=old["output"]["path"]
+    )
+    (change,) = new["text_changes"]["changes"]
+    assert change["kind"] == "changed"
+    assert change["before"] == change["after"] == ["대표자 번호는 90****-*******이다."]
+    # The digits that differ are not reported either.
+    assert (change["changed_from"], change["changed_to"]) == ("", "")
+    nowhere(new, one)
+    nowhere(new, two)
+
+
+def test_every_quoting_list_masks_the_number(tmp_path: Path) -> None:
+    number = not_corporate("900101", "1")
+    front = FRONT.replace("---\n\n", "tables:\n  - total_rows: [2]\n---\n\n", 1)
+    body = (
+        f"가나다물산 주식회사(이하 “회사”)의 대표자 번호는 {number}이다. "
+        f"가나다물산 주식회사는 번호 {number}을 적었다.\n\n"
+        f"본 건에 있어서는 번호 {number}을 대리은행과 에이전트에게 알린다.\n\n"
+        f"| 구분 | 금액 |\n|---|---|\n| 가 | {number} |\n| 합계 | 100 |\n"
+    )
+    result = quoted(
+        tmp_path,
+        body,
+        front=front,
+        locked_text=f"본 건에 있어서는 번호 {number}을 대리은행과 에이전트에게 알리지 않는다.\n",
+        document_checks=json.dumps(
+            {"term_groups": {"대리": ["대리은행", "에이전트"]}, "required": ["준거법"]},
+            ensure_ascii=False,
+        ),
+    )
+    masked = "90****-*******"
+    assert masked in result["abbreviation_reuse"][0]["context"]
+    assert masked in result["prose_style"][0]["context"]
+    assert masked in result["term_variants"]["findings"][0]["used"][0]["context"]
+    (missing,) = result["locked_text"]["findings"]
+    assert masked in missing["text"] and masked in missing["nearest"]["text"]
+    assert masked in json.dumps(result["table_totals"], ensure_ascii=False)
+    assert len(result["identifier_shapes"]) == 4
+    nowhere(result, number)
+
+
+def test_a_number_that_is_not_listed_is_quoted_as_written(tmp_path: Path) -> None:
+    # Its last digit is not its check digit: no list masks it.
+    result = quoted(tmp_path, f"번호는 {REVIEW_NUMBER}이다 [확인 필요: 출처].\n")
+    assert result["identifier_shapes"] == []
+    assert REVIEW_NUMBER in result["unresolved_markers"][0]["context"]
+
+
+def test_masking_that_fails_is_recorded_and_changes_nothing_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import content_checks
+
+    def broken(value: object) -> object:
+        raise RuntimeError("no mask")
+
+    monkeypatch.setattr(content_checks, "mask_identifiers", broken)
+    source = tmp_path / "doc.md"
+    source.write_text(FRONT + "글이다 [확인 필요: 출처].\n", encoding="utf-8")
+    result = render_document(str(source), str(tmp_path / "render"))
+    assert (result["ok"], result["status"]) == (True, "ready_for_review")
+    assert len(result["unresolved_markers"]) == 1
+    assert result["content_check_errors"] == [
+        {"check": "identifier_masking", "code": "RuntimeError", "message": "no mask"}
+    ]
+
+
 def test_a_long_document_is_read_in_linear_time() -> None:
     document = Document()
     number = resident("900101", "123456")
