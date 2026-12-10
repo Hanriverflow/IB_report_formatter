@@ -12,6 +12,11 @@ Changelog (alt text):
       (`IBDocumentRenderer.warnings`) that never rejects; the document is unchanged.
     - A converter's stand-in description `image` stays the picture's alt text
       but is not printed as a caption under an unnumbered picture.
+
+Changelog (photo location, hangeul-gosu H10):
+    - An inserted author image whose file holds where it was taken (EXIF GPS
+      latitude or longitude) adds a rendering warning that never rejects; the
+      picture is stored as given and the coordinates are never written out.
 """
 
 import logging
@@ -44,6 +49,119 @@ from md_parser import Image
 from render_styles import STYLE, RasterFontPolicy
 
 logger = logging.getLogger("ib_renderer")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PHOTO LOCATION DATA (EXIF GPS)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_EXIF_GPS_POINTER = 0x8825
+# GPSLatitude and GPSLongitude. A GPS block with only its version, a
+# hemisphere letter or an altitude says no place.
+_GPS_PLACE_TAGS = frozenset({2, 4})
+_JPEG_STANDALONE_MARKERS = frozenset({0x01, 0xD8, *range(0xD0, 0xD8)})
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def holds_photo_location(blob: bytes) -> bool:
+    """Whether an image file holds the place it was taken (EXIF GPS).
+
+    Reads the file's own structure only (JPEG segments before the picture
+    data, PNG `eXIf` chunks, a TIFF file's first directory), never pixel data,
+    in time linear in the file's length. A file that is not laid out as its
+    format says holds none: the check never raises.
+
+    Args:
+        blob: The image file's bytes, as stored in the document.
+
+    Returns:
+        True when an EXIF block has a GPS directory with a latitude or a
+        longitude.
+    """
+    try:
+        return any(_tiff_has_place(block) for block in _exif_blocks(blob))
+    except (struct.error, IndexError, ValueError) as error:
+        logger.debug("Image metadata could not be read: %s", error)
+        return False
+
+
+def _exif_blocks(blob: bytes) -> list[bytes]:
+    """The EXIF blocks (TIFF structures) of a JPEG, PNG or TIFF file."""
+    if blob[:2] == b"\xff\xd8":
+        return _jpeg_exif_blocks(blob)
+    if blob[:8] == _PNG_SIGNATURE:
+        return _png_exif_blocks(blob)
+    if blob[:4] in (b"II*\x00", b"MM\x00*"):
+        return [blob]
+    return []
+
+
+def _jpeg_exif_blocks(blob: bytes) -> list[bytes]:
+    """`Exif` APP1 segments before the picture data of a JPEG file."""
+    blocks: list[bytes] = []
+    position = 2
+    while position + 4 <= len(blob) and blob[position] == 0xFF:
+        marker = blob[position + 1]
+        if marker == 0xFF:  # a fill byte before the marker
+            position += 1
+            continue
+        if marker in _JPEG_STANDALONE_MARKERS:
+            position += 2
+            continue
+        if marker in (0xDA, 0xD9):  # picture data, or the end of the file
+            break
+        (length,) = struct.unpack_from(">H", blob, position + 2)
+        if length < 2:
+            break
+        body = blob[position + 4 : position + 2 + length]
+        if marker == 0xE1 and body[:6] == b"Exif\x00\x00":
+            blocks.append(body[6:])
+        position += 2 + length
+    return blocks
+
+
+def _png_exif_blocks(blob: bytes) -> list[bytes]:
+    """`eXIf` chunks of a PNG file (before or after its picture data)."""
+    blocks: list[bytes] = []
+    position = len(_PNG_SIGNATURE)
+    while position + 8 <= len(blob):
+        (length,) = struct.unpack_from(">I", blob, position)
+        kind = blob[position + 4 : position + 8]
+        if kind == b"eXIf":
+            blocks.append(blob[position + 8 : position + 8 + length])
+        elif kind == b"IEND":
+            break
+        position += 12 + length  # length, type, data and checksum
+    return blocks
+
+
+def _tiff_has_place(block: bytes) -> bool:
+    """Whether a TIFF structure's GPS directory states a latitude or longitude."""
+    order = {b"II": "<", b"MM": ">"}.get(block[:2])
+    if order is None or len(block) < 8:
+        return False
+    magic, first = struct.unpack_from(order + "HI", block, 2)
+    if magic != 42:
+        return False
+    for tag, value in _tiff_entries(block, order, first):
+        if tag == _EXIF_GPS_POINTER:
+            return any(entry in _GPS_PLACE_TAGS for entry, _ in _tiff_entries(block, order, value))
+    return False
+
+
+def _tiff_entries(block: bytes, order: str, offset: int) -> list[tuple[int, int]]:
+    """Tag and value-or-offset of every entry of one TIFF directory.
+
+    A directory that starts or runs past the end of the block has no entries.
+    """
+    if offset + 2 > len(block):
+        return []
+    (count,) = struct.unpack_from(order + "H", block, offset)
+    if offset + 2 + 12 * count > len(block):
+        return []
+    return [
+        struct.unpack_from(order + "H6xI", block, offset + 2 + 12 * index) for index in range(count)
+    ]
 
 
 class ImageRenderer:
@@ -272,6 +390,7 @@ class ImageRenderer:
         inline_shape = run.add_picture(file_path, width=Inches(self.MAX_WIDTH_INCHES))
         self._apply_alt_text(inline_shape, alt_text)
         self.warn_missing_description(self.doc.part, inline_shape, image, loaded)
+        self.warn_photo_location(self.doc.part, inline_shape, loaded)
 
         # Add caption below image
         if alt_text and caption_prefix:
@@ -333,15 +452,55 @@ class ImageRenderer:
         """
         if image.alt_text.strip():
             return
-        if isinstance(loaded, str):
-            # Windows rules split on both separators and a drive, on every system.
-            source = f"'{PureWindowsPath(loaded).name}'"
-        else:
-            source = "embedded image"
         name = inline_shape._inline.docPr.get("name")
         message = (
-            f"Image without a description (alt text): {source}, Word name '{name}'. "
+            f"Image without a description (alt text): {ImageRenderer._source_name(loaded)}, "
+            f"Word name '{name}'. "
             'Write one as ![description](...) or <img alt="...">.'
+        )
+        logger.warning("%s", message)
+        warnings = getattr(part, "_ib_render_warnings", None)
+        if warnings is not None:
+            warnings.append(message)
+
+    @staticmethod
+    def _source_name(loaded: str | BytesIO | None) -> str:
+        """How a warning names a picture's source: the file's last name only."""
+        if isinstance(loaded, str):
+            # Windows rules split on both separators and a drive, on every system.
+            return f"'{PureWindowsPath(loaded).name}'"
+        return "embedded image"
+
+    @staticmethod
+    def warn_photo_location(part: object, inline_shape, loaded: str | BytesIO | None) -> None:
+        """Warn once for an inserted picture whose file says where it was taken.
+
+        A photo's EXIF GPS block is not shown anywhere in Word, but everyone who
+        receives the DOCX can read it from the stored file. A warning only, like
+        the missing description: it goes to the renderer's `warnings` and the
+        log, never rejects and writes nothing to the document; the picture is
+        stored as given (owner decision HD6, 2026-12-10: warn first). The
+        message never holds the coordinates or a folder path.
+
+        Args:
+            part: Document part carrying the render-scoped warning list and the
+                picture's stored file.
+            inline_shape: The picture just inserted.
+            loaded: The file actually loaded, or None/bytes for embedded data.
+        """
+        try:
+            blip = inline_shape._inline.graphic.graphicData.pic.blipFill.blip
+            blob = part.related_parts[blip.embed].blob  # type: ignore[attr-defined]
+        except (AttributeError, KeyError) as error:
+            logger.debug("Stored picture could not be read: %s", error)
+            return
+        if not holds_photo_location(blob):
+            return
+        name = inline_shape._inline.docPr.get("name")
+        message = (
+            f"Image with location data (EXIF GPS): {ImageRenderer._source_name(loaded)}, "
+            f"Word name '{name}'. The DOCX keeps where the photo was taken; "
+            "remove it from the image file if the place is not to be shared."
         )
         logger.warning("%s", message)
         warnings = getattr(part, "_ib_render_warnings", None)
