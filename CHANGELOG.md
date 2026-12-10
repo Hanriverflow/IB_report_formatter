@@ -54,6 +54,14 @@ Whole-project audit of 2026-11-15: defects found by reading every module, each r
 - Amounts are read as displayed, after term substitution, from the parsed table cells: `(200)`, `△300`, `약 1,000`, `10억원` beside `5,000만원`. A blank cell, a dash, text without digits and a merged cell state nothing. Columns with the role `text`, `code`, `date`, `percent`, `bps` or `multiple`, and cells written as a ratio (`8.3%`, `25bp`), are not added. The sum may differ from the total by one display step for each number added, since every number shown is rounded. No row is found by a label such as `합계`.
 - Neither key changes `ok`, the status, strict mode or the document; an error in the check is recorded in `content_check_errors`. The repository's samples list nothing.
 
+### Declared term groups and required items in the runner's result (hangeul-gosu review H12, H13)
+Output documents are unchanged. Verification: `docs/verification-declared-checks-20261210.md`.
+- The runner (and the plugin launcher) take `--document-checks`, a JSON object with `term_groups` and `required`, either or both. Only what the file declares is read; nothing is inferred from the text.
+- `term_groups` maps a group's name to the expressions an author has decided are one thing (`{"대출약정": ["대출약정", "대출 약정", "여신약정"]}`). `term_variants` lists each group of which the document shows two or more, with each expression's count and the part, heading and context of its first place. Runs of whitespace are one space, code is not read, an expression is counted inside a longer word too, and where two of a group start together the longer is read.
+- `required` lists expressions the document must show, or `{"name": …, "any": […]}` when any one of several will do. `required_items` lists the items no shown paragraph holds, whitespace aside. That the words are shown says nothing of whether the clause is right.
+- Each entry has a `status` (`not_requested`, `not_declared`, `checked`, `failed`). Neither changes `ok`; a declaration of the wrong shape, an unknown key or a key written twice fails only the entries concerned and is recorded in `content_check_errors`. Limits: 200 groups, 2 to 20 expressions a group, 60 characters an expression, 500 required items.
+- Both skills gain a "Declared checks" section.
+
 ### Authoring skills: a procedure for each kind of request, and a handoff note (hangeul-gosu review H14)
 Instructions only; the engine and its output are unchanged. Verification: `docs/verification-skill-procedures-20261210.md`.
 - Both `ib-document` skills (`skills/` for the installed plugin, `.agents/skills/` for a source checkout) now tell the host to decide first which of four requests it has: author from source, convert only, revise part of a draft, or check only. Each has what to do and what not to do: a conversion does not rewrite the text, a revision does not touch a paragraph outside the request (a typo there is listed as a suggestion), a check does not edit the draft.

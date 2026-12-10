@@ -35,6 +35,13 @@ Changelog (changes between renders and locked wording, hangeul-gosu review H6):
       does not show, whitespace aside. Each entry has a `status`
       (`not_requested`, `compared` or `checked`, `failed`); neither changes
       `ok` or the document.
+
+Changelog (declared term groups and required items, hangeul-gosu review H12, H13):
+    - `--document-checks` takes a JSON object. Its `term_groups` fill
+      `term_variants` (a group of expressions for one thing, shown in two or
+      more forms) and its `required` fill `required_items` (expressions the
+      document does not show). Only what the file declares is read; neither
+      changes `ok` or the document.
 """
 
 import argparse
@@ -104,6 +111,7 @@ def render_document(
     expected_terms: str | None = None,
     previous_docx: str | None = None,
     locked_text: str | None = None,
+    document_checks: str | None = None,
 ) -> dict[str, Any]:
     """Render one source in an exclusively reserved output directory.
 
@@ -117,14 +125,19 @@ def render_document(
         locked_text: Optional UTF-8 text of paragraphs that must be shown as
             written, one a line; the result lists those the new document does
             not show (``locked_text``).
+        document_checks: Optional JSON object declaring ``term_groups`` (a
+            group's name to the expressions that are one thing) and
+            ``required`` (expressions the document must show); the result
+            lists the groups shown in several forms (``term_variants``) and
+            the items not shown (``required_items``).
 
     Returns:
         JSON-compatible evidence; ``ok`` covers strict rendering and structural
         issues only, not factual completeness, financial validity or page layout.
         ``render_warnings``, ``unresolved_markers``, ``office_notation``,
         ``abbreviation_reuse``, ``table_totals``, ``table_totals_checked``,
-        ``text_changes``, ``locked_text`` and ``content_check_errors`` never
-        change ``ok``.
+        ``text_changes``, ``locked_text``, ``term_variants``, ``required_items``
+        and ``content_check_errors`` never change ``ok``.
         Audit failures retain generated files for diagnosis; input, term and
         strict-render failures produce no DOCX.
     """
@@ -145,6 +158,8 @@ def render_document(
         "table_totals_checked": 0,
         "text_changes": {"status": "not_requested", "changes": []},
         "locked_text": {"status": "not_requested", "checked": 0, "findings": []},
+        "term_variants": {"status": "not_requested", "checked": 0, "findings": []},
+        "required_items": {"status": "not_requested", "checked": 0, "findings": []},
         "content_check_errors": [],
         "visual_review": "not_performed",
         "expected_terms": {
@@ -163,7 +178,8 @@ def render_document(
         expected_path = Path(expected_terms).resolve() if expected_terms is not None else None
         previous_path = Path(previous_docx).resolve() if previous_docx is not None else None
         locked_path = Path(locked_text).resolve() if locked_text is not None else None
-        for input_path in (source_path, expected_path, previous_path, locked_path):
+        checks_path = Path(document_checks).resolve() if document_checks is not None else None
+        for input_path in (source_path, expected_path, previous_path, locked_path, checks_path):
             if input_path is not None and input_path.is_relative_to(destination):
                 raise ValueError("Output directory must not contain an input file")
         # mkdir is the reservation: no pre-check race and no reuse of even empty directories.
@@ -239,6 +255,7 @@ def render_document(
             _run_content_checks(document, result)
             _run_table_totals(model, result)
             _run_revision_checks(document, result, previous_path, locked_path)
+            _run_declared_checks(document, result, checks_path)
             if audit.issues:
                 result["diagnostics"].extend(
                     {"code": "structural_issue", "message": message} for message in audit.issues
@@ -366,6 +383,76 @@ def _run_revision_checks(
             )
 
 
+_DECLARED_CHECKS = {"term_groups": "term_variants", "required": "required_items"}
+
+
+def _unique_check_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Refuse a key written twice anywhere in a declared-checks file."""
+    values: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError(f"Duplicate key in document checks: {key}")
+        values[key] = value
+    return values
+
+
+def _run_declared_checks(document: Any, result: dict[str, Any], checks: Path | None) -> None:
+    """Fill ``term_variants`` and ``required_items`` from a declared-checks file.
+
+    The file is a JSON object with ``term_groups`` and ``required``, either
+    or both. Only what it declares is read. Like the content checks, neither
+    list changes ``ok``: a file that cannot be read, a key the runner does
+    not know or a declaration of the wrong shape sets the status of the
+    entries concerned to ``failed`` and is recorded under
+    ``content_check_errors``.
+
+    Args:
+        document: The saved DOCX, open for reading.
+        result: The runner's result.
+        checks: The declared-checks file, if any.
+    """
+    if checks is None:
+        return
+    import content_checks
+
+    def failed(check: str, exc: Exception) -> None:
+        result["content_check_errors"].append(
+            {"check": check, "code": type(exc).__name__, "message": str(exc)}
+        )
+
+    entries = [result[name] for name in _DECLARED_CHECKS.values()]
+    for entry in entries:
+        entry.update({"status": "failed", "path": str(checks)})
+    try:
+        digest = _sha256(checks)
+        from input_safety import read_input_file
+
+        declared = json.loads(
+            read_input_file(checks).decode("utf-8-sig"), object_pairs_hook=_unique_check_keys
+        )
+        if not isinstance(declared, dict):
+            raise ValueError("Document checks must be a JSON object")
+        unknown = sorted(set(declared) - set(_DECLARED_CHECKS))
+        if unknown:
+            raise ValueError("Unknown document checks: " + ", ".join(unknown))
+    except Exception as exc:  # an advisory list never decides `ok`
+        failed("document_checks", exc)
+        return
+    for key, name in _DECLARED_CHECKS.items():
+        entry = result[name]
+        entry["sha256"] = digest
+        if key not in declared:
+            entry["status"] = "not_declared"
+            continue
+        try:
+            entry["findings"], entry["checked"] = getattr(content_checks, name)(
+                document, declared[key]
+            )
+            entry["status"] = "checked"
+        except Exception as exc:  # an advisory list never decides `ok`
+            failed(name, exc)
+
+
 class _JsonArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> Never:
         raise ValueError(message)
@@ -387,6 +474,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--expected-terms")
     parser.add_argument("--previous-docx")
     parser.add_argument("--locked-text")
+    parser.add_argument("--document-checks")
     try:
         arguments = parser.parse_args(argv)
     except ValueError as exc:
@@ -407,6 +495,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         arguments.expected_terms,
         arguments.previous_docx,
         arguments.locked_text,
+        arguments.document_checks,
     )
     # ASCII-escaped JSON is lossless, even when a Windows caller captures a legacy code page.
     print(json.dumps(result, ensure_ascii=True))

@@ -238,11 +238,13 @@ H1·H3·H4가 `main`에 들어간 뒤(PR #40) gosu를 다시 읽었다. 대상�
 
 - gosu: `tools/lint_style.py`가 `{"묶음": ["표현1", "표현2"]}`를 받아 둘 이상이 함께 쓰인 묶음을 알린다. 용어 근거표(`templates/terms-table.md`)에서 '통일'로 정한 말만 묶음에 넣고 '의도 구분'은 넣지 않는다(`rules/terms.md`).
 - IB: 4절 H4는 묶음을 손으로 주어야 한다는 이유로 이것을 후보에서 뺐다. 그러나 선언한 것만 본다는 IB 원칙(`checks:`, `total_rows`)과 맞고, H4가 보지 못하는 흔들림(`대출약정`과 `대출 약정`)을 본다.
+- 진행: 2026-12-10에 H13과 함께 구현했다. 기록은 [verification-declared-checks-20261210.md](verification-declared-checks-20261210.md).
 
 **H13. 꼭 있어야 할 항목**
 
 - gosu: `templates/doc.json`의 `required`(제목·낱말)와 `criteria`(기준마다 찾을 말)를 `tools/check_all.py`가 본다.
 - IB: `--expected-terms`는 값만 비교한다. 문서에 있어야 할 항목 목록을 받아 빠진 것을 알리는 점검은 없다.
+- 진행: 2026-12-10에 H12와 함께 구현했다(같은 기록).
 
 **H14. 작성 스킬의 상황별 절차와 전달 메모**
 

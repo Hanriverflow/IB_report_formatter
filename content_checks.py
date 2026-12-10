@@ -39,6 +39,13 @@ Changelog (changes between two renders and locked wording, hangeul-gosu review H
       documents (no `difflib`, whose matching is quadratic).
     - `locked_text` lists the paragraphs of a locked-wording text that the
       document does not show, whitespace aside.
+
+Changelog (declared term groups and required items, hangeul-gosu review H12, H13):
+    - `term_variants` lists each declared group of expressions for one thing
+      of which the document shows two or more (`대출약정` and `대출 약정`).
+    - `required_items` lists each declared item none of whose expressions the
+      document shows. Both read only what a checks file declares; nothing is
+      inferred from the text.
 """
 
 import bisect
@@ -2053,3 +2060,216 @@ def _squeezed(text: str) -> str:
     if _JAMO_RE.search(text):
         text = _JAMO_RE.sub(lambda jamo: unicodedata.normalize("NFC", jamo.group()), text)
     return text
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DECLARED TERM GROUPS AND REQUIRED ITEMS (H12, H13)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_MAX_GROUPS = 200
+_MAX_VARIANTS = 20
+_MAX_EXPRESSION_CHARS = 60
+_MAX_REQUIRED = 500
+_SPACES_RE = re.compile(r"\s+")
+
+
+def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, Any]]:
+    """Every part's shown paragraphs as the wording checks read them.
+
+    Like `_shown_parts`, but code is not wording: code panels are not read and
+    each character of inline code is an object mark (U+FFFC), as a note mark
+    or picture is, so that no expression is found in or across code. Runs of
+    whitespace are one space. A paragraph that shows no character is left
+    out, and a header or footer paragraph is listed once for the same text.
+
+    Args:
+        doc: Open document to read without modifying it.
+
+    Returns:
+        Per paragraph, in the order a reader meets them: its part (`body`,
+        `footnotes`, `endnotes`, `header`, `footer`), the last body heading
+        up to it (None outside the body), its text and its element.
+    """
+    code_font = _code_font(doc)
+
+    def wording(text: str, code: list[bool]) -> str:
+        if any(code):
+            text = "".join(
+                _OBJECT if is_code else character
+                for character, is_code in zip(text, code, strict=True)
+            )
+        if not _ZERO_WIDTH.isdisjoint(text):
+            text = "".join(character for character in text if character not in _ZERO_WIDTH)
+        return _SPACES_RE.sub(" ", text).strip()
+
+    styles = _StyleLookup(doc)
+    found: list[tuple[str, str | None, str, Any]] = []
+    heading: str | None = None
+    for paragraph, text, code in _visible_paragraphs(doc.element.body, code_font):
+        style = styles.paragraph_style(Paragraph(paragraph, doc))
+        if style is not None and style.name.startswith("Heading "):
+            heading = " ".join(text.replace(_OBJECT, "").split()) or heading
+        text = wording(text, code)
+        if text.replace(_OBJECT, "").strip():
+            found.append(("body", heading, text, paragraph))
+    parts = sorted(
+        (
+            (list(_MARKER_PARTS).index(part.content_type), str(part.partname), part)
+            for part in doc.part.package.parts
+            if part.content_type in _MARKER_PARTS
+        ),
+        key=lambda item: (item[0], item[1]),
+    )
+    repeated: set[tuple[str, str]] = set()
+    for _, _, part in parts:
+        root = getattr(part, "element", None)
+        if root is None:
+            root = _parse_xml_part(part.blob)
+            if root is None:
+                continue
+        label = _MARKER_PARTS[part.content_type]
+        for paragraph, text, code in _visible_paragraphs(root, code_font):
+            text = wording(text, code)
+            if not text.replace(_OBJECT, "").strip():
+                continue
+            if label in ("header", "footer"):
+                if (label, text) in repeated:
+                    continue
+                repeated.add((label, text))
+            found.append((label, None, text, paragraph))
+    return found
+
+
+def _expressions(value: Any, what: str, least: int) -> list[str]:
+    """A declared list of expressions, checked and with single spaces.
+
+    Raises:
+        ValueError: The value is not a list of `least` to `_MAX_VARIANTS`
+            different, non-empty strings of at most `_MAX_EXPRESSION_CHARS`
+            characters.
+    """
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValueError(f"{what} must be a list of strings")
+    expressions = [_SPACES_RE.sub(" ", item).strip() for item in value]
+    if not least <= len(expressions) <= _MAX_VARIANTS:
+        raise ValueError(f"{what} must hold {least} to {_MAX_VARIANTS} expressions")
+    if len(set(expressions)) != len(expressions):
+        raise ValueError(f"{what} holds an expression twice")
+    for expression in expressions:
+        if not expression or len(expression) > _MAX_EXPRESSION_CHARS or _OBJECT in expression:
+            raise ValueError(
+                f"{what} holds an empty expression or one over {_MAX_EXPRESSION_CHARS} characters"
+            )
+    return expressions
+
+
+def term_variants(doc: DocxDocument, groups: Any) -> tuple[list[dict[str, Any]], int]:
+    """List the declared term groups of which a document shows several (review H12).
+
+    A group names expressions an author has decided are one thing
+    (`{"대출약정": ["대출약정", "대출 약정", "여신약정"]}`); a group whose
+    expressions the author means to tell apart is not declared. Only declared
+    groups are read. An expression is found wherever its characters are
+    shown, also inside a longer word, runs of whitespace as one space, code
+    aside; where two expressions of a group start at one place the longer is
+    read (`대출약정서` is not also `대출약정`), and what is read once is not
+    read again.
+
+    Args:
+        doc: Open document to read without modifying it.
+        groups: The declared groups: a mapping of a group's name to its
+            expressions.
+
+    Returns:
+        One finding per group with two or more expressions shown, in the
+        order declared, and the number of groups read. A finding has `group`
+        and `used`: per expression shown, its `text`, `count` and the `part`,
+        `heading` and `context` of its first place, in the order declared.
+
+    Raises:
+        ValueError: `groups` is not a mapping of names to 2 to
+            `_MAX_VARIANTS` different expressions, or holds more than
+            `_MAX_GROUPS`.
+    """
+    if not isinstance(groups, dict) or not all(isinstance(name, str) for name in groups):
+        raise ValueError("term_groups must be an object of group names")
+    if len(groups) > _MAX_GROUPS:
+        raise ValueError(f"term_groups holds more than {_MAX_GROUPS} groups")
+    declared = {
+        name: _expressions(value, f"term_groups[{name!r}]", 2) for name, value in groups.items()
+    }
+    paragraphs = [(label, heading, text) for label, heading, text, _ in _wording_paragraphs(doc)]
+    found: list[dict[str, Any]] = []
+    for name, expressions in declared.items():
+        # Longest first: Python tries alternatives in order at each place.
+        pattern = re.compile(
+            "|".join(re.escape(item) for item in sorted(expressions, key=len, reverse=True))
+        )
+        used: dict[str, dict[str, Any]] = {}
+        for label, heading, text in paragraphs:
+            for match in pattern.finditer(text):
+                entry = used.get(match.group())
+                if entry is None:
+                    used[match.group()] = {
+                        "text": match.group(),
+                        "count": 1,
+                        "part": label,
+                        "heading": heading,
+                        "context": _context(text, match.start(), match.end()),
+                    }
+                else:
+                    entry["count"] += 1
+        if len(used) > 1:
+            found.append(
+                {"group": name, "used": [used[item] for item in expressions if item in used]}
+            )
+    return found, len(declared)
+
+
+def required_items(doc: DocxDocument, required: Any) -> tuple[list[dict[str, Any]], int]:
+    """List the declared items a document does not show (review H13).
+
+    An item is an expression, or a name with the expressions any one of
+    which will do (`{"name": "기한이익 상실", "any": ["기한이익 상실",
+    "기한의 이익 상실"]}`). It is present when one shown paragraph holds one
+    of its expressions, whitespace aside, code aside. That the words are
+    shown says nothing of whether the clause is right or complete.
+
+    Args:
+        doc: Open document to read without modifying it.
+        required: The declared items.
+
+    Returns:
+        One finding per item not shown (`name` and the expressions looked
+        for, `any`), in the order declared, and the number of items read.
+
+    Raises:
+        ValueError: `required` is not a list of at most `_MAX_REQUIRED`
+            expressions or name-and-expressions objects.
+    """
+    if not isinstance(required, list):
+        raise ValueError("required must be a list")
+    if len(required) > _MAX_REQUIRED:
+        raise ValueError(f"required holds more than {_MAX_REQUIRED} items")
+    items: list[tuple[str, list[str]]] = []
+    for number, item in enumerate(required, 1):
+        what = f"required[{number}]"
+        if isinstance(item, str):
+            items.append((item.strip(), _expressions([item], what, 1)))
+        elif (
+            isinstance(item, dict)
+            and set(item) == {"name", "any"}
+            and isinstance(item["name"], str)
+            and item["name"].strip()
+        ):
+            items.append((item["name"].strip(), _expressions(item["any"], what + ".any", 1)))
+        else:
+            raise ValueError(f"{what} must be an expression or an object with name and any")
+    # A line break cannot be in a squeezed paragraph: no match runs across two.
+    joined = "\n".join(_squeezed(text) for _, _, text, _ in _wording_paragraphs(doc))
+    found = [
+        {"name": name, "any": expressions}
+        for name, expressions in items
+        if not any(_squeezed(expression) in joined for expression in expressions)
+    ]
+    return found, len(items)

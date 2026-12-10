@@ -73,6 +73,22 @@ uv run --no-project --python 3.12 python "/absolute/plugin/scripts/plugin_runtim
 4. Read `text_changes`. `status: compared` with an empty `changes` list means the shown text is the same; any other status means nothing was compared, so say that. Every entry of `changes` must be something the user asked for. Undo any other entry in the draft and render again (this counts toward the repair allowance), or, when it necessarily follows from the request (a renumbered heading, a total), report it as a consequence. Only text is compared: report changes to formatting, pictures or tables' shape yourself.
 5. Read `locked_text`. A `missing` finding is locked wording that changed or is absent; its `nearest` paragraph shows where. Restore it unless the user asked for that change. `too_short` lines were not checked.
 
+## Declared checks
+
+When the user, the house or the source fixes which expressions are one term, or which items the document must contain, write that to `document-checks.json` and add `--document-checks "/absolute/job/document-checks.json"` to the render command:
+
+```json
+{
+  "term_groups": {"대출약정": ["대출약정", "대출 약정", "여신약정"]},
+  "required": ["담보", {"name": "기한이익 상실", "any": ["기한이익 상실", "기한의 이익 상실"]}]
+}
+```
+
+- `term_variants` lists a declared group of which the document shows two or more expressions. Use one form, the one the user or the source uses, unless the source itself uses both; then report it.
+- `required_items` lists a declared item none of whose expressions the document shows. Add it from the source or report it as missing. Never write filler so that an item appears, and never remove an item from the file to empty the list.
+- Declare only what was given to you. Do not put expressions that are meant to differ into one group, and do not build either list from the draft you are checking.
+- A `status` other than `checked` means nothing was read for that entry: say so. An item that is found says the words are there, not that the clause is right.
+
 ## Review and deliver
 
 After authoring, perform a distinct review pass against the source. Report separately:

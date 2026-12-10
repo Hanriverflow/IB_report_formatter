@@ -186,6 +186,8 @@ def execute(arguments: argparse.Namespace) -> int:
             command.extend(["--previous-docx", arguments.previous_docx])
         if arguments.locked_text is not None:
             command.extend(["--locked-text", arguments.locked_text])
+        if arguments.document_checks is not None:
+            command.extend(["--document-checks", arguments.document_checks])
         # Deliberately inherit the user's cwd: relative input, expected-terms and
         # output paths must retain the same meaning as the original invocation.
         return subprocess.run(command, env=env, check=False).returncode
@@ -212,6 +214,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     render.add_argument("--expected-terms")
     render.add_argument("--previous-docx")
     render.add_argument("--locked-text")
+    render.add_argument("--document-checks")
     try:
         arguments = parser.parse_args(argv)
         if sys.version_info < (3, 12):  # noqa: UP036 - bootstrap may use an older interpreter

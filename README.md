@@ -635,6 +635,8 @@ The plugin runner's `result.json` also lists `unresolved_markers`: every `[확�
 
 For a revision, give the runner the earlier render and, when some wording is fixed, a text file of it: `--previous-docx render-01/document.docx --locked-text locked.txt`. `text_changes` then lists where the shown text of the new document differs from the earlier one, by part and paragraph (`changed`, `added`, `removed`, with the paragraphs before and after and the last heading); formatting, pictures and the table of contents are not compared. `locked_text` lists the paragraphs of the text file (one a line, as Word shows them, at least 8 characters) that no shown paragraph holds, whitespace aside, each with the nearest paragraph. Each entry has a `status`: `not_requested`, `compared` or `checked`, or `failed` when its file could not be read, so an empty list is not mistaken for a clean comparison. Neither changes `ok`.
 
+`--document-checks checks.json` declares what to look for in the wording: `{"term_groups": {"대출약정": ["대출약정", "대출 약정", "여신약정"]}, "required": ["담보", {"name": "기한이익 상실", "any": ["기한이익 상실", "기한의 이익 상실"]}]}`. `term_variants` lists each declared group of which the document shows two or more expressions, with counts and first places; `required_items` lists each declared item none of whose expressions a shown paragraph holds. Only declared groups and items are read, code is not, and neither list changes `ok`. Declare a group only for expressions meant to be one term; a required item found says the words are there, not that the clause is right.
+
 ```sh
 uv sync --extra dev
 uv run pytest tests/

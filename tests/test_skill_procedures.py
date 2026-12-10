@@ -32,6 +32,8 @@ RESULT_ENTRIES = [
     "render_warnings",
     "text_changes",
     "locked_text",
+    "term_variants",
+    "required_items",
 ]
 
 
@@ -47,7 +49,12 @@ def result(tmp_path_factory: pytest.TempPathFactory) -> dict:
 def test_the_skill_has_every_procedure_section(name: str) -> None:
     text = SKILLS[name].read_text(encoding="utf-8")
     headings = re.findall(r"^#{2,3} (.+)$", text, re.MULTILINE)
-    for heading in ("Choose the procedure", "Revise part of a draft", "Handoff note"):
+    for heading in (
+        "Choose the procedure",
+        "Revise part of a draft",
+        "Declared checks",
+        "Handoff note",
+    ):
         assert headings.count(heading) == 1
     # The four requests, the order of precedence and the four lists of the note.
     for request in ("Author from source", "Convert only", "Revise part of a draft", "Check only"):
@@ -61,7 +68,7 @@ def test_the_skill_has_every_procedure_section(name: str) -> None:
 def test_every_option_the_skill_writes_is_taken_by_the_runner(name: str) -> None:
     text = SKILLS[name].read_text(encoding="utf-8")
     written = set(re.findall(r"(?<![\w-])--[a-z][a-z-]+", text)) - UV_OPTIONS
-    assert {"--output-dir", "--previous-docx", "--locked-text"} <= written
+    assert {"--output-dir", "--previous-docx", "--locked-text", "--document-checks"} <= written
     module = plugin_runtime if name == "plugin" else agent_render
     taken = set(re.findall(r'add_argument\(\s*"(--[a-z-]+)"', inspect.getsource(module)))
     assert written <= taken
@@ -106,3 +113,4 @@ def test_both_skills_give_the_same_procedures() -> None:
         for path in (plugin, checkout)
     ]
     assert steps[0] == steps[1]
+    assert section(plugin, "## Declared checks") == section(checkout, "## Declared checks")
