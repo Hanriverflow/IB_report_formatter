@@ -250,6 +250,25 @@ class DocxOutputConverter(OutputConverter):
         sink = kwargs.get("render_warnings")
         if sink is not None:
             sink.extend(renderer.warnings)
+        # A caller's list receives the house wording the renderer wrote (term sheets).
+        house_sink = kwargs.get("house_texts")
+        texts = getattr(renderer, "term_sheet_texts", None)
+        if house_sink is not None and texts is not None:
+            confirmation = texts.confirmation
+            house_sink.extend(
+                text
+                for text in (
+                    texts.prepared_by,
+                    texts.disclaimer,
+                    texts.confidential_label,
+                    *(
+                        (confirmation.intro, *confirmation.items, confirmation.signature)
+                        if confirmation is not None
+                        else ()
+                    ),
+                )
+                if text
+            )
         output_path = kwargs.get("output_path")
         if output_path:
             from cli_utils import safe_save

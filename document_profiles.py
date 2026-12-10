@@ -44,7 +44,14 @@ from document_model import (
     reference_id_problem,
 )
 from input_safety import InputLimits, document_validation, load_yaml, validate_xml_strings
-from numeric_checks import Quantity, ScheduleSpec, check_schedule, money_unit, read_quantity
+from numeric_checks import (
+    Quantity,
+    ScheduleSpec,
+    check_schedule,
+    check_total_rows,
+    money_unit,
+    read_quantity,
+)
 from render_styles import IBStyle
 from term_variables import term_cell_text
 
@@ -953,8 +960,14 @@ def _schedule_cell_text(cell: TableCell) -> str:
 
     Text raised or lowered by an HTML `<sup>`/`<sub>` pair keeps its tags, so
     `10<sup>2</sup>` cannot be read as the amount 102 and is reported as
-    unreadable, as it was before such pairs were drawn. Every other run is
-    read as before.
+    unreadable, as it was before such pairs were drawn.
+
+    A footnote mark (`200[^1]`, `[^1]200`) is no part of the amount and is
+    left out: its run holds the note's number, which read `200[^1]` as 2001
+    (2026-12-10). Text raised or lowered by `^…^` or `~…~` beside other text
+    (`400^2^`) keeps a tag like an HTML pair, for the same reason: it shows
+    400², or 400 with a legacy note mark, never 4002. A cell that is one
+    raised or lowered run alone is read as before.
 
     Args:
         cell: A body cell after term substitution.
@@ -962,9 +975,12 @@ def _schedule_cell_text(cell: TableCell) -> str:
     Returns:
         The text passed to the arithmetic check.
     """
+    shown = [run for run in cell.runs if run.footnote_id is None]
+    beside = len([run for run in shown if run.text.strip()]) > 1
     pieces: list[str] = []
-    for run in cell.runs:
-        if isinstance(run, ScriptRun):
+    for run in shown:
+        raised = run.superscript or run.subscript
+        if isinstance(run, ScriptRun) or (raised and beside and run.text.strip()):
             tag = "sup" if run.superscript else "sub"
             pieces.append(f"<{tag}>{run.text}</{tag}>")
         else:
@@ -1002,3 +1018,87 @@ def check_schedules(model: DocumentModel) -> None:
         model.warnings.extend(
             f"Table {index} schedule: {problem}" for problem in check_schedule(rows, spec)
         )
+
+
+_HEADING_TYPES = frozenset(
+    {
+        ElementType.HEADING_1,
+        ElementType.HEADING_2,
+        ElementType.HEADING_3,
+        ElementType.HEADING_4,
+        ElementType.NUMBERED_HEADING,
+    }
+)
+
+
+def table_totals(model: DocumentModel) -> tuple[list[dict[str, Any]], int]:
+    """Check every totals row a table spec lists and say where each finding is.
+
+    The parsed model's cells are read as displayed, after term substitution
+    (`numeric_checks.check_total_rows` gives the rules). The result is for
+    the runner's `table_totals` list only (owner decision HD2, 2026-12-09):
+    nothing is added to the model's warnings and no document is rejected.
+
+    Args:
+        model: Parsed model.
+
+    Returns:
+        The findings and the number of total cells compared. Each finding
+        adds to the check's own keys the table's number (as its spec counts
+        tables), its caption, its unit and the heading before it (or None), the totals
+        row's first cell (`label`) and the column's header text (`header`,
+        None for a finding about the whole row).
+    """
+    findings: list[dict[str, Any]] = []
+    checked = 0
+    heading: str | None = None
+    index = 0
+    for element in model.elements:
+        if element.element_type in _HEADING_TYPES:
+            heading = getattr(element.content, "text", None) or heading
+        if element.element_type != ElementType.TABLE or not isinstance(element.content, Table):
+            continue
+        index += 1
+        table = element.content
+        if not table.total_rows:
+            continue
+        body = table.rows[table.header_rows :]
+        rows = [[_total_cell_text(cell) for cell in row.cells] for row in body]
+        found, count = check_total_rows(
+            rows, table.total_rows, table.subtotal_rows, table.column_types
+        )
+        checked += count
+        for finding in found:
+            column = finding["column"]
+            label = rows[finding["row"] - 1][:1]
+            findings.append(
+                {
+                    "table": index,
+                    "caption": table.caption or None,
+                    "unit": table.unit or None,
+                    "heading": heading,
+                    "label": label[0] if label else None,
+                    "header": _column_header(table, column - 1) if column else None,
+                    **finding,
+                }
+            )
+    return findings, checked
+
+
+def _total_cell_text(cell: TableCell) -> str | None:
+    """A cell's text as the totals check reads it; None for a merged cell.
+
+    A cell of a model built without the parser may hold its text in `content`
+    alone.
+    """
+    if cell.merge:
+        return None
+    return _schedule_cell_text(cell) if cell.runs else cell.content
+
+
+def _column_header(table: Table, column: int) -> str | None:
+    """The text of a column's lowest header cell that is not merged into another."""
+    for row in reversed(table.rows[: table.header_rows]):
+        if column < len(row.cells) and not row.cells[column].merge:
+            return row.cells[column].content or None
+    return None

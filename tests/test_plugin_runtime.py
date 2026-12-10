@@ -123,6 +123,35 @@ def test_render_preserves_caller_cwd_and_exact_arguments(plugin, tmp_path, monke
     assert options.get("shell", False) is False
 
 
+def test_render_passes_the_revision_options_as_given(plugin, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    calls = fake_success(monkeypatch)
+    launcher.main(
+        [
+            "render",
+            "고친 초안.md",
+            "--output-dir",
+            "render-02",
+            "--previous-docx",
+            "render-01/document.docx",
+            "--locked-text",
+            "확정 문구.txt",
+            "--cache-dir",
+            str(tmp_path / "cache"),
+        ]
+    )
+    command, _ = calls[1]
+    assert command[3:] == [
+        "고친 초안.md",
+        "--output-dir",
+        "render-02",
+        "--previous-docx",
+        "render-01/document.docx",
+        "--locked-text",
+        "확정 문구.txt",
+    ]
+
+
 def test_environment_override_and_explicit_precedence(plugin, tmp_path, monkeypatch):
     monkeypatch.setenv(launcher.CACHE_ENV, str(tmp_path / "env cache"))
     assert launcher.cache_directory() == tmp_path / "env cache"
