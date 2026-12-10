@@ -53,6 +53,11 @@ Changelog (prose points, hangeul-gosu review H5):
 Changelog (fonts, hangeul-gosu review H15):
     - `fonts_used` lists the fonts the rendered document names, with the
       runs and the style or numbering definitions that name each.
+
+Changelog (identifier shapes, hangeul-gosu review H11, owner decision HD7):
+    - `identifier_shapes` lists the resident and foreigner registration
+      numbers the rendered document shows, masked, with their place. It
+      never changes `ok` or the document.
 """
 
 import argparse
@@ -148,8 +153,8 @@ def render_document(
         ``render_warnings``, ``unresolved_markers``, ``office_notation``,
         ``abbreviation_reuse``, ``table_totals``, ``table_totals_checked``,
         ``text_changes``, ``locked_text``, ``term_variants``, ``required_items``,
-        ``prose_style``, ``fonts_used`` and ``content_check_errors`` never
-        change ``ok``.
+        ``prose_style``, ``fonts_used``, ``identifier_shapes`` and
+        ``content_check_errors`` never change ``ok``.
         Audit failures retain generated files for diagnosis; input, term and
         strict-render failures produce no DOCX.
     """
@@ -174,6 +179,7 @@ def render_document(
         "required_items": {"status": "not_requested", "checked": 0, "findings": []},
         "prose_style": [],
         "fonts_used": [],
+        "identifier_shapes": [],
         "content_check_errors": [],
         "visual_review": "not_performed",
         "expected_terms": {
@@ -311,7 +317,7 @@ def _run_content_checks(document: Any, result: dict[str, Any]) -> None:
     names = ["unresolved_markers"]
     if result["profile"] == "office-letter":
         names.append("office_notation")
-    names.extend(["abbreviation_reuse", "fonts_used"])
+    names.extend(["abbreviation_reuse", "fonts_used", "identifier_shapes"])
     for name in names:
         try:
             result[name] = getattr(content_checks, name)(document)

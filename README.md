@@ -641,6 +641,8 @@ For a revision, give the runner the earlier render and, when some wording is fix
 
 `fonts_used` lists the fonts the rendered document names, most used first, with the runs that name each and the definitions (document defaults, styles in use, numbering levels) that do. A recipient's computer replaces a font it does not have, which moves lines and pages; check the list when a theme changes fonts.
 
+`identifier_shapes` lists every resident registration number and foreigner registration number the rendered document shows, told from other numbers by date, seventh digit and check digit, with its place and the number masked (`90****-*******`). A corporate registration number, an account number and a phone number are not listed. The list never changes `ok` and the document is written as given: decide yourself whether the number belongs in it.
+
 ```sh
 uv sync --extra dev
 uv run pytest tests/

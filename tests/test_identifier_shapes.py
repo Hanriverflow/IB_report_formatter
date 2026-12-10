@@ -1,0 +1,269 @@
+"""Resident and foreigner registration numbers in the runner's result (hangeul-gosu H11).
+
+Owner decision HD7 (2026-12-10): only these numbers are listed. A document
+that shows one is listed with the number masked; a corporate registration
+number, an account number or a phone number is not. The list never changes
+`ok` or the document.
+
+No number that passes a check is written in this file: the public
+repository must not hold one, since it could be a real person's. Each is
+put together when the test runs, from a made-up date and serial.
+"""
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+from docx import Document
+
+from content_checks import identifier_shapes
+from scripts.agent_render import render_document
+from scripts.sample_corpus import PROJECT_ROOT, render_corpus
+
+FRONT = (
+    "---\nprofile: business-report\ntitle: 가상 검토\ncompany: 가나다물산\n---\n\n# 1. 당사자\n\n"
+)
+# The made-up number of the review: its last digit is not its check digit.
+REVIEW_NUMBER = "900101-1234567"
+
+
+def resident(first: str, rest: str, foreigner: bool = False) -> str:
+    """Six digits and six more, with the check digit that makes them a number."""
+    digits = [int(character) for character in first + rest]
+    total = sum(
+        digit * weight
+        for digit, weight in zip(digits, (2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5), strict=True)
+    )
+    check = (11 - total % 11) % 10
+    return f"{first}-{rest}{(check + 2) % 10 if foreigner else check}"
+
+
+def corporate(first: str, rest: str) -> str:
+    """A corporate registration number: registry and kind, serial, check digit."""
+    digits = [int(character) for character in first + rest]
+    total = sum(digit * weight for digit, weight in zip(digits, (1, 2) * 6, strict=True))
+    return f"{first}-{rest}{(10 - total % 10) % 10}"
+
+
+def is_corporate(number: str) -> bool:
+    digits = [int(character) for character in number if character.isdigit()]
+    return corporate(number[:6], "".join(map(str, digits[6:12]))) == number
+
+
+def not_corporate(first: str, start: str) -> str:
+    """A resident number of this date and seventh digit that is no corporate number."""
+    for serial in range(100_000):
+        number = resident(first, f"{start}{serial:05d}")
+        if not is_corporate(number):
+            return number
+    raise AssertionError("no such number")
+
+
+def run(tmp_path: Path, body: str, name: str = "doc") -> dict:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    source = tmp_path / f"{name}.md"
+    source.write_text(FRONT + body, encoding="utf-8")
+    result = render_document(str(source), str(tmp_path / f"render-{name}"))
+    assert result["ok"], result["diagnostics"]
+    assert result["content_check_errors"] == []
+    return result
+
+
+def kinds(tmp_path: Path, body: str) -> list[tuple[str, str]]:
+    return [(entry["kind"], entry["check"]) for entry in run(tmp_path, body)["identifier_shapes"]]
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# WHAT IS LISTED
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def test_a_resident_number_is_listed_masked_with_its_place(tmp_path: Path) -> None:
+    number = not_corporate("900101", "1")
+    result = run(tmp_path, f"대표이사 홍길동(주민등록번호 {number})이 서명한다.\n")
+    assert result["identifier_shapes"] == [
+        {
+            "kind": "resident_registration",
+            "masked": "90****-*******",
+            "check": "valid",
+            "also_corporate": False,
+            "part": "body",
+            "heading": "1. 당사자",
+            "context": "대표이사 홍길동(주민등록번호 90****-*******)이 서명한다.",
+        }
+    ]
+    # The number itself is nowhere in the result.
+    assert number not in json.dumps(result, ensure_ascii=False)
+    assert number[7:] not in json.dumps(result["identifier_shapes"], ensure_ascii=False)
+
+
+@pytest.mark.parametrize(
+    ("first", "start", "foreigner", "kind"),
+    [
+        ("900101", "1", False, "resident_registration"),
+        ("851231", "2", False, "resident_registration"),
+        ("050229"[:4] + "28", "3", False, "resident_registration"),
+        ("000229", "4", False, "resident_registration"),  # 2000 is a leap year
+        ("900101", "5", True, "foreigner_registration"),
+        ("010615", "8", True, "foreigner_registration"),
+    ],
+)
+def test_each_kind_is_read_by_its_seventh_digit_and_check(
+    tmp_path: Path, first: str, start: str, foreigner: bool, kind: str
+) -> None:
+    number = resident(first, start + "23456", foreigner)
+    assert kinds(tmp_path, f"번호는 {number}이다.\n") == [(kind, "valid")]
+
+
+@pytest.mark.parametrize(
+    "joined", ["{a}-{b}", "{a} - {b}", "{a}{b}", "{a} {b}", "{a}–{b}", "{a}‑{b}"]
+)
+def test_the_two_halves_may_be_joined_in_several_ways(tmp_path: Path, joined: str) -> None:
+    first, rest = resident("900101", "123456").split("-")
+    text = joined.format(a=first, b=rest)
+    (entry,) = run(tmp_path, f"번호 {text} 이다.\n")["identifier_shapes"]
+    assert entry["masked"] == "90" + "".join("*" if c.isdigit() else c for c in text[2:])
+
+
+def test_full_width_digits_are_read(tmp_path: Path) -> None:
+    number = resident("900101", "123456").translate(
+        str.maketrans("0123456789", "０１２３４５６７８９")
+    )
+    (entry,) = run(tmp_path, f"번호는 {number}이다.\n")["identifier_shapes"]
+    assert entry["kind"] == "resident_registration" and entry["masked"].startswith("９０*")
+
+
+def test_every_part_and_code_are_read(tmp_path: Path) -> None:
+    one, two, three = (resident("900101", f"1{serial}") for serial in ("11111", "22222", "33333"))
+    body = (
+        f"| 구분 | 번호 |\n|---|---|\n| 대표 | {one} |\n\n"
+        f"글이다.[^1] 명령은 `{two}`이다.\n\n```\n{three}\n```\n\n[^1]: 각주의 {one}.\n"
+    )
+    found = run(tmp_path, body)["identifier_shapes"]
+    assert [entry["part"] for entry in found] == ["body", "body", "body", "footnotes"]
+    assert all(entry["kind"] == "resident_registration" for entry in found)
+
+
+def test_a_birth_from_october_2020_is_listed_without_a_check_digit(tmp_path: Path) -> None:
+    # Those numbers have random digits: the last one is no check digit.
+    valid = resident("210305", "312345")
+    wrong = valid[:-1] + str((int(valid[-1]) + 1) % 10)
+    if is_corporate(wrong):
+        wrong = valid[:-1] + str((int(valid[-1]) + 2) % 10)
+    assert kinds(tmp_path, f"자녀 {wrong}.\n") == [("resident_registration", "none")]
+    # Before October 2020 the check digit decides.
+    older = resident("200930", "312345")
+    wrong_older = older[:-1] + str((int(older[-1]) + 1) % 10)
+    if is_corporate(wrong_older):
+        wrong_older = older[:-1] + str((int(older[-1]) + 2) % 10)
+    assert run(tmp_path, f"자녀 {wrong_older}.\n", name="older")["identifier_shapes"] == []
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# WHAT IS NOT LISTED
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def test_a_corporate_registration_number_is_not_listed(tmp_path: Path) -> None:
+    # Registry 1101 and kind 11 read as the date 2011-01-11 (or 1911).
+    numbers = []
+    for serial in range(40):
+        number = corporate("110111", f"{serial:06d}"[::-1])
+        serial_digits = number[7:13]
+        as_resident = resident("110111", serial_digits, foreigner=serial_digits[0] in "5678")
+        if as_resident != number:  # its check digit is not a resident number's
+            numbers.append(number)
+    assert len(numbers) >= 30
+    body = "".join(
+        f"가나다 제{index}호 주식회사(법인등록번호 {number})\n\n"
+        for index, number in enumerate(numbers)
+    )
+    assert run(tmp_path, body)["identifier_shapes"] == []
+
+
+def test_a_number_that_passes_both_checks_is_listed_as_also_corporate(tmp_path: Path) -> None:
+    both = next(
+        number
+        for serial in range(100_000)
+        if is_corporate(number := resident("110111", f"1{serial:05d}"))
+    )
+    (entry,) = run(tmp_path, f"번호는 {both}이다.\n")["identifier_shapes"]
+    assert (entry["kind"], entry["check"], entry["also_corporate"]) == (
+        "resident_registration",
+        "valid",
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        REVIEW_NUMBER,  # the last digit is not the check digit
+        "901301-1234567",  # month 13
+        "900230-1234567",  # 30 February
+        "010229-3234567",  # 2001 is no leap year
+        "900101-9234567",  # seventh digit 9
+        "900101-0234567",
+        "계좌 110-123-456789",
+        "계좌 1002-345-678901",
+        "전화 010-1234-5678, 02-123-4567",
+        "사업자등록번호 123-45-67890",
+        "금액 1,234,567,890,123원",
+        "2026. 12. 10.",
+    ],
+)
+def test_other_numbers_are_not_listed(tmp_path: Path, text: str) -> None:
+    assert run(tmp_path, f"{text} 이다.\n")["identifier_shapes"] == []
+
+
+def test_a_number_inside_a_longer_number_is_not_listed(tmp_path: Path) -> None:
+    number = resident("900101", "123456")
+    body = f"일련번호 1{number.replace('-', '')}9, 또 {number}0, 또 12-{number}-3 이다.\n"
+    assert run(tmp_path, body)["identifier_shapes"] == []
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# THE RUNNER
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def test_the_list_never_changes_ok_or_the_document(tmp_path: Path) -> None:
+    number = resident("900101", "123456")
+    listed = run(tmp_path, f"번호는 {number}이다.\n", name="listed")
+    assert len(listed["identifier_shapes"]) == 1
+    assert (listed["ok"], listed["status"], listed["diagnostics"]) == (True, "ready_for_review", [])
+    # The document is written as given: the list is a report, not a filter.
+    document = Document(listed["output"]["path"])
+    assert any(number in paragraph.text for paragraph in document.paragraphs)
+    assert run(tmp_path, "번호가 없다.\n", name="clean")["identifier_shapes"] == []
+
+
+def test_a_header_number_is_listed_once(tmp_path: Path) -> None:
+    number = resident("900101", "123456")
+    front = f"---\nprofile: business-report\ntitle: 가상 검토\ncompany: 가나다 {number}\n---\n\n"
+    source = tmp_path / "doc.md"
+    source.write_text(
+        front + "# 1. 장\n\n글이다.\n\n## ---\n\n# 2. 장\n\n글이다.\n", encoding="utf-8"
+    )
+    result = render_document(str(source), str(tmp_path / "render"))
+    assert [entry["part"] for entry in result["identifier_shapes"]] == ["header"]
+
+
+def test_no_repository_sample_is_listed(tmp_path: Path) -> None:
+    for path in render_corpus(tmp_path / "corpus", PROJECT_ROOT):
+        assert identifier_shapes(Document(str(path))) == [], path.name
+
+
+def test_a_long_document_is_read_in_linear_time() -> None:
+    document = Document()
+    number = resident("900101", "123456")
+    for index in range(20_000):
+        document.add_paragraph(
+            f"문단 {index}: 계좌 110-123-456789, 번호 {number}, 법인 110111-0000000."
+        )
+    document.add_paragraph("9" * 400_000 + " " + "900101-" * 50_000)
+    started = time.perf_counter()
+    found = identifier_shapes(document)
+    assert time.perf_counter() - started < 60
+    assert len(found) == 20_000

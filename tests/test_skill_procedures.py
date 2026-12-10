@@ -35,6 +35,7 @@ RESULT_ENTRIES = [
     "term_variants",
     "required_items",
     "prose_style",
+    "identifier_shapes",
 ]
 
 

@@ -51,6 +51,12 @@ Changelog (fonts, hangeul-gosu review H15):
     - `fonts_used` lists the fonts a document names, with the number of runs
       and of style or numbering definitions that name each. A reader's
       computer replaces a font it does not have.
+
+Changelog (identifier shapes, hangeul-gosu review H11, owner decision HD7):
+    - `identifier_shapes` lists the resident and foreigner registration
+      numbers a document shows, told from other numbers by their date, their
+      seventh digit and their check digit, with the number masked. A
+      corporate registration number is not listed.
 """
 
 import bisect
@@ -2390,3 +2396,129 @@ def fonts_used(doc: DocxDocument) -> list[dict[str, Any]]:
             counted.items(), key=lambda item: (-item[1][0], -item[1][1], item[0])
         )
     ]
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# IDENTIFIER SHAPES (H11)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Six digits and seven, joined by a hyphen or dash, spaces or nothing, and
+# not part of a longer run of digits. Any script's digits are read.
+_REGISTRATION_RE = re.compile(r"(?<![\d-])(\d{6})(?: ?[-‐‑–−] ?| ?)(\d{7})(?![\d-])")
+_RESIDENT_WEIGHTS = (2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5)
+_CORPORATE_WEIGHTS = (1, 2) * 6
+# Seventh digit to the century of birth: 1, 2, 5, 6 for the 1900s and 3, 4,
+# 7, 8 for the 2000s; 5 to 8 are foreigner registration numbers.
+_CENTURIES = {
+    "1": 1900,
+    "2": 1900,
+    "5": 1900,
+    "6": 1900,
+    "3": 2000,
+    "4": 2000,
+    "7": 2000,
+    "8": 2000,
+}
+_MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+# Numbers given since October 2020 have random digits and no check digit.
+_NO_CHECK_SINCE = (2020, 10)
+_KEPT_DIGITS = 2
+
+
+def identifier_shapes(doc: DocxDocument) -> list[dict[str, Any]]:
+    """List the resident and foreigner registration numbers a document shows (review H11).
+
+    Owner decision HD7 (2026-12-10): these numbers only. Phone numbers,
+    e-mail addresses, bank accounts and postal addresses stand in letters
+    and term sheets by right and are not listed. Every part's shown text is
+    read, code included (`_shown_parts`). A number is six digits and seven,
+    joined by a hyphen, a space or nothing, whose first six are a date, whose
+    seventh digit is 1 to 8 and whose last is the check digit of a resident
+    registration number (1 to 4) or of a foreigner registration number (5 to
+    8). A number of a birth from October 2020 on is listed without that
+    test: those numbers have no check digit. A number that fails the test
+    and has the check digit of a corporate registration number is that, and
+    is not listed; one that passes both is listed with `also_corporate`.
+
+    The list never repeats a number: `masked` and `context` keep its first
+    two digits and its shape.
+
+    Args:
+        doc: Open document to read without modifying it.
+
+    Returns:
+        One entry per number, in reading order: `kind`
+        (`resident_registration` or `foreigner_registration`), `masked`,
+        `check` (`valid`, or `none` for a birth from October 2020 on),
+        `also_corporate`, `part`, `heading` and `context`.
+    """
+    found: list[dict[str, Any]] = []
+    for label, paragraphs in _shown_parts(doc).items():
+        for text, heading in paragraphs:
+            shown = _REGISTRATION_RE.sub(lambda number: _masked(number.group()), text)
+            for match in _REGISTRATION_RE.finditer(text):
+                digits = [
+                    unicodedata.digit(character) for character in match.group(1) + match.group(2)
+                ]
+                judged = _registration_kind(digits)
+                if judged is None:
+                    continue
+                kind, check, corporate = judged
+                found.append(
+                    {
+                        "kind": kind,
+                        "masked": _masked(match.group()),
+                        "check": check,
+                        "also_corporate": corporate,
+                        "part": label,
+                        "heading": heading,
+                        "context": _context(shown, match.start(), match.end()),
+                    }
+                )
+    return found
+
+
+def _masked(number: str) -> str:
+    """A number with every digit after its first two as `*`, its shape kept."""
+    kept = 0
+    masked = []
+    for character in number:
+        if character.isdigit():
+            kept += 1
+            masked.append(character if kept <= _KEPT_DIGITS else "*")
+        else:
+            masked.append(character)
+    return "".join(masked)
+
+
+def _registration_kind(digits: list[int]) -> tuple[str, str, bool] | None:
+    """How thirteen digits read as a registration number, or None when they do not.
+
+    Returns:
+        The kind, `valid` or `none` for the check digit, and whether the
+        digits are a valid corporate registration number as well.
+    """
+    century = _CENTURIES.get(str(digits[6]))
+    if century is None:
+        return None
+    year = century + digits[0] * 10 + digits[1]
+    month, day = digits[2] * 10 + digits[3], digits[4] * 10 + digits[5]
+    if not 1 <= month <= 12 or not 1 <= day <= _MONTH_DAYS[month - 1]:
+        return None
+    leap = year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+    if (month, day) == (2, 29) and not leap:
+        return None
+    foreigner = digits[6] >= 5
+    kind = "foreigner_registration" if foreigner else "resident_registration"
+    check = (11 - sum(a * b for a, b in zip(digits, _RESIDENT_WEIGHTS, strict=False)) % 11) % 10
+    if foreigner:
+        check = (check + 2) % 10
+    corporate = 0
+    for digit, weight in zip(digits, _CORPORATE_WEIGHTS, strict=False):
+        corporate += digit * weight
+    is_corporate = (10 - corporate % 10) % 10 == digits[12]
+    if check == digits[12]:
+        return kind, "valid", is_corporate
+    if (year, month) >= _NO_CHECK_SINCE and not is_corporate:
+        return kind, "none", False
+    return None
