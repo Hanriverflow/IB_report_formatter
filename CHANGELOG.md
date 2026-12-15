@@ -125,6 +125,7 @@ Output documents are unchanged. Verification: `docs/verification-photo-location-
 - Saving a new DOCX no longer changes the process umask to read it. The portable converter reserves its output name by creating it, so two windows saving the same name into one folder keep both results.
 
 ### Distribution and repository
+- The plugin moves from **0.2.0** to **0.3.0**, because the engine and the skills it carries changed after 2.0.0-beta.2 (the runner's content checks, the date column widths, the photo-location warning and the pagination above). A host compares the manifest version, not the commit it was built from: `claude plugin update` answers "already at the latest version" while that number stands still, so an installation keeps running the earlier code. No distribution asset is built for 0.3.0; the engine and package metadata stay **2.0.0 (Beta)**.
 - The Codex source ZIP ships `samples/qa/`, and the sdist ships the documents its READMEs link (`docs/start-here.md`, `docs/codex-start.html`, `docs/plugin-guide.md`, `docs/pr-consolidation-20260926.md`, `docs/verification-20261110.md`, `docs/verification-office-letter-20261114.md`, `scripts/word_schema_validation.md`); the ZIP gains the last three too.
 - The five historical planning files (`plan.md`, `plan_upgrade.md`, `next_step.md`, `roadmap.md`, `git_checklist.md`) moved to `docs/archive/`. They are not shipped.
 - Tests: tests that could not fail now can, comparisons of two renders no longer depend on the clock, and test data uses fictional names only.
