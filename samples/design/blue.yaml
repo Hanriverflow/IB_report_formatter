@@ -1,0 +1,16 @@
+institution: 가상증권
+design:
+  primary_color: "153A61"
+  ACCENT_BLUE: "157678"
+  body_font: Calibri
+  korean_font: Malgun Gothic
+  heading_font: Malgun Gothic
+  body_size: 10
+  margin_mm: 19
+  TABLE_ZEBRA: true
+  CHART_SOURCE_LABEL: 자료
+  CHART_NOTE_LABEL: 주
+cover_notice: 가상 자료로 작성한 문서 검토 예시입니다.
+disclaimer: 이 자료는 가상 거래를 이용한 작성 연습용입니다. 거래를 제안하거나 조건을 확약하지 않습니다.
+confidentiality: 지정된 검토 범위 안에서만 사용하세요.
+approval: 실제 계약은 별도의 심의와 서면 합의가 필요합니다.

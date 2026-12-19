@@ -1,0 +1,18 @@
+{
+  "template": "performance",
+  "subject": "가상유통",
+  "as_of": "2026-09-30",
+  "unit": "억원",
+  "sources": {
+    "statement": {"name": "가상유통 분기 실적표(가상 자료)", "as_of": "2026-09-30"}
+  },
+  "inputs": {
+    "prior_revenue": {"source": "statement", "location": "전기 매출액", "value": "12000", "unit": "억원"},
+    "revenue": {"source": "statement", "location": "당기 매출액", "value": "13500", "unit": "억원"},
+    "operating_profit": {"source": "statement", "location": "당기 영업이익", "value": "1080", "unit": "억원"}
+  },
+  "compare": {
+    "growth": {"source": "statement", "location": "전기비", "value": "12.5", "unit": "%"},
+    "margin": {"source": "statement", "location": "영업이익률", "value": "0.08", "unit": "fraction"}
+  }
+}

@@ -1,0 +1,15 @@
+institution: 가상금융
+design:
+  primary_color: "164C43"
+  ACCENT_BLUE: "15665D"
+  body_font: Calibri
+  korean_font: Malgun Gothic
+  heading_font: Malgun Gothic
+  body_size: 10
+  margin_mm: 20
+  TABLE_ZEBRA: false
+  HEADING_BORDER: true
+  CHART_SOURCE_LABEL: 출처
+cover_notice: 가상금융 심의 자료 예시
+disclaimer: 설명을 위해 만든 사례로, 제시된 조건은 실제 대출 약정이나 자금 제공 의무를 구성하지 않습니다.
+approval: 필요한 내부 검토 절차를 마친 뒤 별도 약정으로 확정합니다.

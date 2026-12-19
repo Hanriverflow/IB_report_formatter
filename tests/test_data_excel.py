@@ -1,0 +1,104 @@
+"""Explicit XLSX selection, unit handling, and saved formula cross-checks."""
+
+import json
+from hashlib import sha256
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
+
+import pytest
+
+from data_evidence import prepare
+from data_spec import DataError
+from scripts.data_report import generate
+
+EXCEL = Path(__file__).resolve().parents[1] / "samples/data/dcm-excel.json"
+S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+P = "http://schemas.openxmlformats.org/package/2006/relationships"
+ROWS = """
+<row r="2"><c r="B2"><v>3100</v></c></row>
+<row r="3"><c r="B3"><v>700</v></c></row>
+<row r="4"><c r="B4" t="n"><v>900</v></c></row>
+<row r="5"><c r="B5"><f>SUM(B2:B4)</f><v>4700</v></c></row>
+<row r="6"><c r="B6"><f>B2/B5</f><v>0.6595744680851063</v></c></row>
+"""
+
+
+def workbook(tmp_path: Path, old: str = "", new: str = "") -> Path:
+    parts = {
+        "xl/workbook.xml": (
+            f'<workbook xmlns="{S}" xmlns:r="{R}"><sheets>'
+            '<sheet name="만기" sheetId="2" r:id="rId7"/></sheets></workbook>'
+        ),
+        "xl/_rels/workbook.xml.rels": (
+            f'<Relationships xmlns="{P}"><Relationship Id="rId7" Type="{R}/worksheet" '
+            'Target="/xl/worksheets/sheet9.xml"/></Relationships>'
+        ),
+        "xl/worksheets/sheet9.xml": (
+            f'<worksheet xmlns="{S}"><sheetData>{ROWS}</sheetData></worksheet>'
+        ),
+    }
+    path = tmp_path / "model.xlsx"
+    assert any(old in xml for xml in parts.values())
+    with ZipFile(path, "x", ZIP_DEFLATED) as archive:
+        for name, xml in parts.items():
+            archive.writestr(name, xml.replace(old, new))
+    return path
+
+
+def test_sheet_relationship_and_cached_comparisons(tmp_path: Path) -> None:
+    path = workbook(tmp_path, "/xl/worksheets/", "worksheets/")
+    report = prepare(EXCEL, path)
+    ledger = json.loads(report.ledger())
+    assert ledger["workbook_sha256"] == sha256(path.read_bytes()).hexdigest()
+    assert ledger["evidence"]["inputs"]["bonds"]["raw"] == "3100"
+    assert ledger["evidence"]["compared"]["public_share"]["kind"] == "cached_formula"
+    assert ledger["evidence"]["display"]["public_share"] == "66.0%"
+    assert "model.xlsx" not in report.document.markdown and "B2" not in report.document.markdown
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ("<v>4700", "<v>4900", "total"),
+        ("<v>3100", "<v>3400", "total"),
+        ("<v>3100", "<f>3000+100</f><v>3100", "수식 셀"),
+        ("<v>4700</v>", "", "저장된 숫자"),
+        ('r="B2"', 'r="B2" t="e"', "저장된 숫자"),
+        ('r="B2"', 'r="B3"', "중복"),
+        ('r="B2"', 'r="D2"', "B2"),
+        ("만기", "미지정", "시트"),
+        ("<worksheet ", "<!DOCTYPE worksheet><worksheet ", "DTD"),
+        ("<v>700", "<v>1e500", "자릿수"),
+        ('Target="', 'TargetMode="External" Target="', "내부"),
+        ("/xl/worksheets/", "../worksheets/", "내부"),
+    ],
+)
+def test_invalid_excel_is_not_silently_used(
+    tmp_path: Path, old: str, new: str, reason: str
+) -> None:
+    invalid = workbook(tmp_path, old, new)
+    with pytest.raises(DataError, match=reason):
+        generate(EXCEL, tmp_path / "new", workbook=invalid)
+    assert not (tmp_path / "new").exists()
+
+
+def test_missing_workbook_never_falls_back_to_adjacent_file(tmp_path: Path) -> None:
+    workbook(tmp_path)
+    path = tmp_path / "report.json"
+    path.write_bytes(EXCEL.read_bytes())
+    with pytest.raises(DataError, match="workbook"):
+        prepare(path)
+
+
+def test_only_supplied_comparison_cells_reach_word_baseline(tmp_path: Path) -> None:
+    job = tmp_path / "job"
+    result = generate(EXCEL, job, workbook=workbook(tmp_path), external=True)
+    assert result["cached_formulas"] == 2
+    assert json.loads((job / "known-terms.json").read_text("utf-8")) == {
+        "total": "4,700",
+        "public_share": "66.0",
+    }
+    review = (job / "review.txt").read_text("utf-8")
+    assert "Excel 저장 수식값 2개" in review and "기준값 2개 대조" in review
+    assert "4,700" not in review and "66.0" not in review

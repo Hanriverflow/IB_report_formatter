@@ -1,0 +1,19 @@
+{
+  "template": "dcm",
+  "subject": "가상전자",
+  "as_of": "2026-09-30",
+  "unit": "억원",
+  "sources": {
+    "maturity": {"name": "가상전자 만기표(가상 자료)", "as_of": "2026-09-30"},
+    "review": {"name": "가상 검토표", "as_of": "2026-09-30"}
+  },
+  "inputs": {
+    "bonds": {"source": "maturity", "location": "2쪽 공모 회사채", "value": "3100", "unit": "억원"},
+    "private_debt": {"source": "maturity", "location": "2쪽 사모사채와 CP", "value": "70000", "unit": "백만원"},
+    "loans": {"source": "maturity", "location": "2쪽 은행 차입", "value": "900", "unit": "억원"}
+  },
+  "compare": {
+    "total": {"source": "review", "location": "1쪽 만기 총액", "value": "4700", "unit": "억원"},
+    "public_share": {"source": "review", "location": "1쪽 공모채 비중", "value": "66.0", "unit": "%"}
+  }
+}

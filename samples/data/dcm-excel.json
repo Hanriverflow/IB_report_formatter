@@ -1,0 +1,18 @@
+{
+  "template": "dcm",
+  "subject": "가상전자",
+  "as_of": "2026-09-30",
+  "unit": "억원",
+  "sources": {
+    "schedule": {"name": "가상전자 만기표(가상 자료)", "as_of": "2026-09-30"}
+  },
+  "inputs": {
+    "bonds": {"source": "schedule", "sheet": "만기", "cell": "B2", "unit": "억원"},
+    "private_debt": {"source": "schedule", "sheet": "만기", "cell": "B3", "unit": "억원"},
+    "loans": {"source": "schedule", "sheet": "만기", "cell": "B4", "unit": "억원"}
+  },
+  "compare": {
+    "total": {"source": "schedule", "sheet": "만기", "cell": "B5", "unit": "억원"},
+    "public_share": {"source": "schedule", "sheet": "만기", "cell": "B6", "unit": "fraction"}
+  }
+}

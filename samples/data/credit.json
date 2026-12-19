@@ -1,0 +1,18 @@
+{
+  "template": "credit",
+  "subject": "가상소재",
+  "as_of": "2026-09-30",
+  "unit": "억원",
+  "sources": {
+    "model": {"name": "가상소재 신용 검토표(가상 자료)", "as_of": "2026-09-30"}
+  },
+  "inputs": {
+    "debt": {"source": "model", "location": "재무현황 3행", "value": "4500", "unit": "억원"},
+    "cash": {"source": "model", "location": "재무현황 4행", "value": "900", "unit": "억원"},
+    "ebitda": {"source": "model", "location": "최근 12개월 조정표 5행", "value": "1200", "unit": "억원"}
+  },
+  "compare": {
+    "net_debt": {"source": "model", "location": "재무현황 6행", "value": "3600", "unit": "억원"},
+    "leverage": {"source": "model", "location": "배수표 7행", "value": "3.00", "unit": "배"}
+  }
+}
