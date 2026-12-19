@@ -118,6 +118,7 @@ include = [
     # Public documents the shipped READMEs link to.
     "/docs/start-here.md", "/docs/codex-start.html", "/docs/plugin-guide.md",
     "/docs/data-report.md", "/docs/revision-review.md",
+    "/docs/practical-report.md",
     "/samples/design/green.yaml", "/samples/design/blue.yaml",
     "/samples/design/decision.json", "/samples/design/cases.json",
     "/samples/data/dcm.json", "/samples/data/dcm-excel.json",
