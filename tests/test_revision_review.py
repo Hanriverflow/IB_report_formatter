@@ -251,3 +251,110 @@ def test_history_id_cannot_redirect_output(tmp_path: Path, name: str) -> None:
     options = ["--output-dir", str(tmp_path / "out"), "--document-id", name, "--version", "1"]
     assert main([str(current.path), *options]) == 1
     assert not (tmp_path / "out").exists()
+
+
+def test_a_render_on_hold_keeps_its_review_on_hold(tmp_path: Path) -> None:
+    """2026-12-20 review: the tests did not notice the hold being dropped from the review."""
+    old = render(tmp_path, "old", "별도 서면으로 체결합니다.")
+    new = render(tmp_path, "new", "착공 승인일은 [확인 필요: 서면 회신]입니다.")
+    history = History(tmp_path, "hold", 1)
+    result = review(Request(new, old), history)
+    report = record(history)
+    assert (result["status"], report["status"]) == ("hold", "hold")
+    assert report["render_readiness"] == "hold"
+    assert report["blockers"] == ["작성 단계 보류"]
+    clear = History(tmp_path, "clear", 1)
+    assert review(Request(old), clear)["status"] == "review_required"
+    assert record(clear)["blockers"] == []
+
+
+@pytest.mark.parametrize("kind", ["nested", "control", "box"])
+def test_text_the_block_readers_skip_is_still_protected(tmp_path: Path, kind: str) -> None:
+    """2026-12-20 review: a Word edit in a nested table, a block content control or a
+    text box under a protected heading was reported as no violation."""
+    from docx import Document
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    base = "## 공개\n\n본문 문장입니다.\n\n## 보호\n\n보호 문단입니다.\n\n|대상|정보|\n|---|---|\n|가|내용|\n"
+    source = render(tmp_path, "source", base)
+
+    def edited(amount: str) -> Material:
+        doc = Document(str(source.path / "document.docx"))
+        anchor = next(p for p in doc.paragraphs if p.text == "보호 문단입니다.")._p
+        run = f"<w:p><w:r><w:t>숨은 조건 {amount}</w:t></w:r></w:p>"
+        if kind == "nested":
+            cell = doc.tables[-1].cell(1, 1)
+            cell.add_table(rows=1, cols=1).cell(0, 0).text = f"숨은 조건 {amount}"
+            cell.add_paragraph("")
+        elif kind == "control":
+            anchor.addnext(
+                parse_xml(f"<w:sdt {nsdecls('w')}><w:sdtContent>{run}</w:sdtContent></w:sdt>")
+            )
+        else:
+            anchor.addnext(
+                parse_xml(
+                    f'<w:p {nsdecls("w")} xmlns:v="urn:schemas-microsoft-com:vml"><w:r><w:pict>'
+                    f'<v:shape id="b1" style="width:200pt;height:40pt"><v:textbox><w:txbxContent>'
+                    f"{run}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"
+                )
+            )
+        path = tmp_path / f"{amount}.docx"
+        doc.save(str(path))
+        return Material(path)
+
+    policy = tmp_path / "policy.json"
+    policy.write_text('{"editable_headings":["공개"]}', "utf-8")
+    history = History(tmp_path, "skipped", 1)
+
+    result = review(Request(edited("900억원"), edited("100억원"), policy), history)
+
+    assert record(history)["text_changes"]
+    assert record(history)["scope"]["violations"] == [{"kind": "outside_section", "section": 2}]
+    assert result["status"] == "hold"
+    locked = tmp_path / "locked.json"
+    locked.write_text('{"locked":[{"heading":"보호","text":"숨은 조건 100억원"}]}', "utf-8")
+    kept = History(tmp_path, "kept", 1)
+    assert review(Request(edited("100억원"), edited("100억원"), locked), kept)["status"] != "hold"
+
+
+@pytest.mark.parametrize("damage", ["deflate", "body"])
+def test_a_damaged_document_fails_as_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], damage: str
+) -> None:
+    """2026-12-20 review: a corrupt member or a missing body ended in a traceback."""
+    from io import BytesIO
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    source = render(tmp_path, "source", "## 개요\n\n본문 문장입니다.\n").path / "document.docx"
+    path = tmp_path / "damaged.docx"
+    if damage == "body":
+        target = BytesIO()
+        with ZipFile(source) as old, ZipFile(target, "w", ZIP_DEFLATED) as new:
+            for item in old.infolist():
+                blob = old.read(item)
+                if item.filename == "word/document.xml":
+                    blob = blob.replace(b"w:body", b"w:bodx")
+                new.writestr(item, blob)
+        path.write_bytes(target.getvalue())
+    else:
+        raw = bytearray(source.read_bytes())
+        with ZipFile(source) as package:
+            item = package.getinfo("word/document.xml")
+        start = item.header_offset + 30 + len(item.filename.encode()) + 8
+        raw[start : start + 64] = bytes(64)
+        path.write_bytes(bytes(raw))
+
+    code = main(
+        [
+            str(path),
+            "--output-dir",
+            str(tmp_path / "h"),
+            "--document-id",
+            "damaged",
+            "--version",
+            "1",
+        ]
+    )
+
+    assert code == 1 and json.loads(capsys.readouterr().out)["status"] == "failed"

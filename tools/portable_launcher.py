@@ -10,6 +10,7 @@ import threading
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 # Permit both direct source execution and the frozen executable.
 if not getattr(sys, "frozen", False):
@@ -21,7 +22,9 @@ from document_profiles import PROFILES, RenderOptions
 from input_safety import ConversionRejection, InputLimitError, RejectionCode
 from md_to_word import IBReportConverter
 from review_screen import save_screen, screen
-from tools.report_jobs import Task, dialog
+
+if TYPE_CHECKING:
+    from tools.report_jobs import Task
 
 AUTO_PROFILE = "자동 (문서의 YAML 설정 사용)"
 
@@ -166,6 +169,9 @@ def launch_gui(self_test: bool = False) -> None:
     from tkinter import filedialog, messagebox, ttk
     from tkinter.scrolledtext import ScrolledText
 
+    # report_jobs loads tkinter; a conversion without a window must not need it.
+    from tools.report_jobs import Task, dialog
+
     root_path = application_root()
     window = tk.Tk()
     if self_test:
@@ -219,7 +225,7 @@ def launch_gui(self_test: bool = False) -> None:
             guide = root_path / "docs" / "distribution" / "시작하기.html"
         open_path(guide)
 
-    def work(values: tuple[str, str, str | None] | Task, external: bool) -> None:
+    def work(values: "tuple[str, str, str | None] | Task", external: bool) -> None:
         try:
             if isinstance(values, Task):
                 docx, review_path, summary = values.run()
@@ -245,7 +251,7 @@ def launch_gui(self_test: bool = False) -> None:
         except Exception as exc:
             messages.put(("error", conversion_error_message(exc)))
 
-    def convert(task: Task | None = None) -> None:
+    def convert(task: "Task | None" = None) -> None:
         nonlocal busy
         if busy:
             return

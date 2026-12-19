@@ -21,6 +21,7 @@ _S: Final = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _REL: Final = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _PKG: Final = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _TARGET: Final = re.compile(r"(?:/xl/)?worksheets/[A-Za-z0-9_-]+\.xml")
+_ADDRESS: Final = re.compile(r"\$?([A-Z]{1,3})\$?([1-9][0-9]{0,6})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +76,51 @@ def _sheets(archive: ZipFile, wanted: set[str]) -> dict[str, str]:
     return paths
 
 
+def _position(address: str) -> tuple[int, int] | None:
+    match = _ADDRESS.fullmatch(address)
+    if match is None:
+        return None
+    column = 0
+    for letter in match[1]:
+        column = column * 26 + ord(letter) - 64
+    return column, int(match[2])
+
+
+def _formula_ranges(sheet: etree._Element) -> list[tuple[int, int, int, int]]:
+    """Ranges a formula fills beyond its own cell: array formulas, spills, data tables.
+
+    Only the first cell of such a range carries `<f>` (with `ref`); the other
+    result cells hold a bare `<v>` and are formula results all the same.
+    """
+    ranges = []
+    for formula in sheet.iter(_S + "f"):
+        ref = formula.get("ref")
+        # A shared formula's ref may span cells that do not use it; those that do carry <f>.
+        if ref is None or formula.get("t") not in ("array", "dataTable"):
+            continue
+        first, _, last = ref.partition(":")
+        start, end = _position(first), _position(last or first)
+        if start is None or end is None:
+            raise DataError("Excel 수식 범위를 읽을 수 없습니다.")
+        ranges.append(
+            (
+                min(start[0], end[0]),
+                min(start[1], end[1]),
+                max(start[0], end[0]),
+                max(start[1], end[1]),
+            )
+        )
+    return ranges
+
+
+def _within(address: str, ranges: list[tuple[int, int, int, int]]) -> bool:
+    position = _position(address)
+    if position is None or not ranges:
+        return False
+    column, row = position
+    return any(a <= column <= c and b <= row <= d for a, b, c, d in ranges)
+
+
 def _read_cells(archive: ZipFile, brief: Brief, cells: set[Cell]) -> Workbook:
     entries = archive.infolist()
     if (
@@ -89,18 +135,25 @@ def _read_cells(archive: ZipFile, brief: Brief, cells: set[Cell]) -> Workbook:
     sheets = _sheets(archive, {cell.sheet for cell in cells})
     for name, path in sheets.items():
         sheet = _part(archive, path, _S + "worksheet")
+        results = _formula_ranges(sheet)
         for node in sheet.iterfind(f"{_S}sheetData/{_S}row/{_S}c"):
             cell = Cell(name, node.get("r", ""))
             if cell not in cells:
                 continue
             if cell in values:
                 raise DataError(f"{cell.address}: 중복된 셀입니다.")
-            if node.find(_S + "f") is not None:
+            if node.find(_S + "f") is not None or _within(cell.address, results):
                 if cell in inputs:
                     raise DataError(f"{cell.address}: 수식 셀은 대조값으로만 사용할 수 있습니다.")
                 cached.add(cell)
             numbers = node.findall(_S + "v")
-            if node.get("t", "n") != "n" or len(numbers) != 1 or not numbers[0].text:
+            # A comment or other node inside <v> would leave only the text before it.
+            if (
+                node.get("t", "n") != "n"
+                or len(numbers) != 1
+                or len(numbers[0])
+                or not numbers[0].text
+            ):
                 raise DataError(
                     f"{cell.address}: 저장된 숫자가 없습니다. 오류·빈칸·문자는 불가합니다."
                 )

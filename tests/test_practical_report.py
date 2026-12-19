@@ -140,3 +140,55 @@ def test_training_cases_have_independent_amounts_and_reject_injected_errors(tmp_
         with ZipFile(result["document"]) as package:
             data = b"".join(package.read(name) for name in package.namelist())
         assert b"INTERNAL_ONLY_TEST" not in data and b"ibrep.checks" not in data
+
+
+def test_presentation_and_source_texts_reach_word_as_written(tmp_path: Path) -> None:
+    """2026-12-20 review: `$`, `*`, `_`, `^` and `~` were read as Markdown and dropped."""
+    request = "발행 규모 $100 또는 $200 중 하나를 결정해 주십시오."
+    conclusion = "산식은 면적*단가*수량 기준이며 한도 _전액_ 인출을 가정합니다."
+    cells = ["5%^주1^ 적용", "H~2~ 기준", "참조 @tbl-a 및 @FIG-b 확인"]
+    spec = json.loads((DESIGN / "decision.json").read_text("utf-8"))
+    spec.update(request=request, conclusion=conclusion, conditions=[cells])
+    layout = tmp_path / "layout.json"
+    layout.write_text(json.dumps(spec), "utf-8")
+    brief = json.loads((SAMPLES / "data/dcm.json").read_text("utf-8"))
+    brief["sources"]["maturity"]["name"] = "가상 _만기표_ 자료"
+    path = tmp_path / "brief.json"
+    path.write_text(json.dumps(brief), "utf-8")
+
+    result = generate(path, tmp_path / "job", presentation=layout)
+
+    doc = Document(result["document"])
+    shown = "\n".join(
+        [p.text for p in doc.paragraphs]
+        + [p.text for t in doc.tables for c in t._cells for p in c.paragraphs]
+    )
+    for text in (request, conclusion, *cells):
+        assert text in shown
+    assert shown.count("가상 _만기표_ 자료") >= 3 and "가상 만기표 자료" not in shown
+    assert "<w:i/>" not in doc.element.xml and "w:vertAlign" not in doc.element.xml
+
+
+@pytest.mark.parametrize("pages", [2, 8])
+def test_a_subject_with_an_underscore_is_titled_once_and_as_written(
+    tmp_path: Path, pages: int
+) -> None:
+    """Final review of 2026-12-20: an escaped title heading no longer matched the title."""
+    brief = json.loads((SAMPLES / "data/dcm.json").read_text("utf-8"))
+    brief["subject"] = "가상_전자"
+    path = tmp_path / "brief.json"
+    path.write_text(json.dumps(brief), "utf-8")
+    spec = json.loads((DESIGN / "decision.json").read_text("utf-8"))
+    spec["pages"] = pages
+    layout = tmp_path / "layout.json"
+    layout.write_text(json.dumps(spec), "utf-8")
+    plain = generate(SAMPLES / "data/dcm.json", tmp_path / "plain", presentation=layout)
+
+    result = generate(path, tmp_path / "job", presentation=layout)
+
+    def titles(document: str, subject: str) -> list[str]:
+        doc = Document(document)
+        assert not [p.text for p in doc.paragraphs if "\\" in p.text]
+        return [p.style.name for p in doc.paragraphs if p.text.startswith(subject + " ")]
+
+    assert titles(result["document"], "가상_전자") == titles(plain["document"], "가상전자") != []

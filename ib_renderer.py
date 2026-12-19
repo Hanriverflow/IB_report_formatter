@@ -913,7 +913,8 @@ class IBDocumentRenderer:
         ):
             style_values = load_style(resolved.profile, resolved.theme)
         if notices.design:
-            with document_validation():
+            # An operator's house file keeps its plain ValueError, like an operator's theme.
+            with document_validation(self.options.house is None):
                 package_style = apply_theme(
                     load_style(resolved.profile), resolved.profile, dict(notices.design)
                 )
@@ -1083,8 +1084,8 @@ class IBDocumentRenderer:
                 "ib_generated" if resolved.profile.name == "ib-report" else resolved.profile.name
             )
             self._apply_term_controls(term_runs)
-            if resolved.term_tags and "checks" in model.metadata.extra:
-                # Checks include even non-displayed inputs. Only internal copies carry them.
+            if "checks" in model.metadata.extra:
+                # Validated for every copy; a model built without the parser has no other gate.
                 with document_validation(errors=(ValueError, AttributeError)):
                     checks_json = checks_to_json(
                         parse_checks(model.metadata.extra["checks"]),
@@ -1093,10 +1094,12 @@ class IBDocumentRenderer:
                             for key, value in (model.metadata.extra.get("terms") or {}).items()
                         },
                     )
-                GeneratorSignatureWriter.upsert_properties(
-                    self.doc,
-                    {CHECKS_PROPERTY: checks_json},
-                )
+                if resolved.term_tags:
+                    # Checks include even non-displayed inputs. Only internal copies carry them.
+                    GeneratorSignatureWriter.upsert_properties(
+                        self.doc,
+                        {CHECKS_PROPERTY: checks_json},
+                    )
             version = document_version(model.metadata)
             if version:
                 # Headers and the term-sheet footer refer to it by DOCPROPERTY fields.
