@@ -74,6 +74,9 @@ from typing import Any, Never
 # This source-checkout tool must also work when invoked from another directory.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from delivery_review import collect_checks, summarise
+from review_screen import save_screen, screen
+
 
 def _coded_diagnostics(issues: Iterable[str]) -> list[dict[str, str]]:
     """Keep each coded issue intact, including punctuation inside file paths."""
@@ -130,6 +133,8 @@ def render_document(
     previous_docx: str | None = None,
     locked_text: str | None = None,
     document_checks: str | None = None,
+    *,
+    external: bool = False,
 ) -> dict[str, Any]:
     """Render one source in an exclusively reserved output directory.
 
@@ -148,6 +153,8 @@ def render_document(
             ``required`` (expressions the document must show); the result
             lists the groups shown in several forms (``term_variants``) and
             the items not shown (``required_items``).
+        external: Omit term controls, snapshots and stored calculation inputs
+            from the DOCX. The evidence file is still for internal use only.
 
     Returns:
         JSON-compatible evidence; ``ok`` covers strict rendering and structural
@@ -168,6 +175,9 @@ def render_document(
         "input": {"path": str(source), "sha256": None},
         "output": {"directory": str(output_dir), "path": None, "sha256": None},
         "profile": profile,
+        "external": external,
+        "draft": None,
+        "local_links": 0,
         "audit": None,
         "render_warnings": [],
         "unresolved_markers": [],
@@ -220,6 +230,7 @@ def render_document(
             result["stage"] = "parse"
             model = registry.convert(source_path, profile=profile)
             result["profile"] = model.parsed_profile
+            result["draft"] = model.metadata.extra.get("status") == "draft"
             if model.warnings:
                 result["diagnostics"].extend(
                     {"code": "input_validation", "message": message} for message in model.warnings
@@ -262,6 +273,7 @@ def render_document(
                     output_format="docx",
                     output_path=destination / "document.docx",
                     strict=True,
+                    term_tags=False if external else None,
                     profile=profile,
                     render_warnings=result["render_warnings"],
                     house_texts=house_texts,
@@ -276,8 +288,7 @@ def render_document(
             document = Document(str(saved))
             audit = inspect_document(document)
             result["audit"] = audit_to_dict(audit, inspect_terms(document))
-            _run_content_checks(document, result)
-            _run_table_totals(model, result)
+            collect_checks(document, model, result)
             _run_revision_checks(document, result, previous_path, locked_path)
             _run_declared_checks(document, result, checks_path)
             _run_prose_style(document, result, locked_path, house_texts)
@@ -294,40 +305,29 @@ def render_document(
         if rejection_types:
             result["diagnostics"].extend(_rejection_diagnostics(exc))
     _mask_quoted_identifiers(result)
+    result["delivery_readiness"] = summarise(result)
     if owned_directory is not None:
         try:
+            if result["ok"]:
+                with (owned_directory / "review.txt").open("x", encoding="utf-8") as stream:
+                    stream.write(result["delivery_readiness"]["summary"] + "\n")
+                save_screen(
+                    owned_directory / "review.html",
+                    screen(
+                        result["delivery_readiness"],
+                        result["output"]["path"],
+                        external=external,
+                        stats=result,
+                    ),
+                )
             with (owned_directory / "result.json").open("x", encoding="utf-8") as stream:
                 json.dump(result, stream, ensure_ascii=False, indent=2)
                 stream.write("\n")
         except Exception as exc:
             result.update({"ok": False, "status": "failed", "stage": "report"})
+            result["delivery_readiness"] = summarise(result)
             result["diagnostics"].append({"code": type(exc).__name__, "message": str(exc)})
     return result
-
-
-def _run_content_checks(document: Any, result: dict[str, Any]) -> None:
-    """Fill the content-check lists of the result.
-
-    Content checks never change ``ok`` (owner decision HD3), so a check that
-    raises is recorded under ``content_check_errors`` and the others still run.
-
-    Args:
-        document: The saved DOCX, open for reading.
-        result: The runner's result, whose ``profile`` is already set.
-    """
-    import content_checks
-
-    names = ["unresolved_markers"]
-    if result["profile"] == "office-letter":
-        names.append("office_notation")
-    names.extend(["abbreviation_reuse", "fonts_used", "identifier_shapes"])
-    for name in names:
-        try:
-            result[name] = getattr(content_checks, name)(document)
-        except Exception as exc:  # an advisory list never decides `ok`
-            result["content_check_errors"].append(
-                {"check": name, "code": type(exc).__name__, "message": str(exc)}
-            )
 
 
 # Lists that quote the document's text, and for an entry the key that holds its list.
@@ -367,28 +367,6 @@ def _mask_quoted_identifiers(result: dict[str, Any]) -> None:
     except Exception as exc:  # reporting goes on; `ok` is not decided here
         result["content_check_errors"].append(
             {"check": "identifier_masking", "code": type(exc).__name__, "message": str(exc)}
-        )
-
-
-def _run_table_totals(model: Any, result: dict[str, Any]) -> None:
-    """Fill ``table_totals`` and ``table_totals_checked`` from the parsed model.
-
-    The totals rows are read from the model the document was rendered from:
-    the DOCX does not say which rows a table spec listed. Like the content
-    checks, the list never changes ``ok`` (owner decision HD2), so an error is
-    recorded under ``content_check_errors``.
-
-    Args:
-        model: The parsed model that was rendered.
-        result: The runner's result.
-    """
-    from document_profiles import table_totals
-
-    try:
-        result["table_totals"], result["table_totals_checked"] = table_totals(model)
-    except Exception as exc:  # an advisory list never decides `ok`
-        result["content_check_errors"].append(
-            {"check": "table_totals", "code": type(exc).__name__, "message": str(exc)}
         )
 
 
@@ -571,6 +549,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--previous-docx")
     parser.add_argument("--locked-text")
     parser.add_argument("--document-checks")
+    parser.add_argument("--external", action="store_true")
     try:
         arguments = parser.parse_args(argv)
     except ValueError as exc:
@@ -592,6 +571,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         arguments.previous_docx,
         arguments.locked_text,
         arguments.document_checks,
+        external=arguments.external,
     )
     # ASCII-escaped JSON is lossless, even when a Windows caller captures a legacy code page.
     print(json.dumps(result, ensure_ascii=True))

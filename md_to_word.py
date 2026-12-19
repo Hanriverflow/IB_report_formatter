@@ -42,6 +42,7 @@ from cli_utils import (
 )
 from cli_utils import (
     list_files,
+    reserve_unused_path,
 )
 from cli_utils import (
     resolve_input_path as resolve_project_input_path,
@@ -52,6 +53,7 @@ from cli_utils import (
 from cli_utils import (
     setup_logging as configure_logging,
 )
+from delivery_review import Readiness, review_conversion
 from document_profiles import PRESETS, PROFILES
 from document_profiles import RenderOptions as RenderOptions
 from ib_renderer import IBDocumentRenderer, rebase_local_links
@@ -240,6 +242,7 @@ class IBReportConverter:
         render_options: RenderOptions | None = None,
         *,
         limits: InputLimits | None = None,
+        review: bool = False,
     ):
         """
         Initialize the converter.
@@ -257,6 +260,9 @@ class IBReportConverter:
         self.output_path = output_path
         self.render_options = render_options or RenderOptions()
         self.limits = limits or self.render_options.limits or DEFAULT_LIMITS
+        self.review = review
+        self.readiness: Readiness | None = None
+        self.render_warnings: list[str] = []
         self._validate_input()
 
     def _validate_input(self):
@@ -288,6 +294,7 @@ class IBReportConverter:
             Exception: If any stage of the pipeline fails
         """
         start_time = time.perf_counter()
+        self.readiness = None
 
         # ── Stage 1: Parse ──────────────────────────────────────────────────
         logger.info("Parsing: %s", self.md_file_path.name)
@@ -320,6 +327,10 @@ class IBReportConverter:
         # ── Stage 3: Save ───────────────────────────────────────────────────
         output_path = generate_output_path(self.md_file_path, self.output_path)
         rebase_local_links(doc, model.source_dir, output_path)
+        if self.review:
+            self.readiness = review_conversion(
+                doc, model, self.render_warnings, external=self.render_options.term_tags is False
+            )
         saved_path = safe_save(doc, output_path)
 
         # ── Done ────────────────────────────────────────────────────────────
@@ -332,6 +343,7 @@ class IBReportConverter:
         """Use the same composition service as the Python API and registry."""
         renderer = IBDocumentRenderer(options=self.render_options)
         document = renderer.render(model, limits=self.limits)
+        self.render_warnings = renderer.warnings
         for issue in renderer.errors:
             logger.warning("%s", issue)
         return document
@@ -473,7 +485,7 @@ Examples:
     parser.add_argument("--list-profiles", action="store_true", help="List document profiles")
     parser.add_argument(
         "--house",
-        help="Term-sheet institution boilerplate YAML (overrides frontmatter `house`)",
+        help="IB report or term-sheet house YAML (overrides frontmatter `house`)",
     )
     parser.add_argument(
         "--asset-root",
@@ -487,7 +499,12 @@ Examples:
         action="store_false",
         dest="term_tags",
         default=None,
-        help="Insert {{term}} values as plain text without Word content controls or snapshot",
+        help="Omit term controls, value snapshots and private check formulas and inputs",
+    )
+    parser.add_argument(
+        "--external",
+        action="store_true",
+        help="Strict copy without term controls or calculation metadata; review before sending",
     )
     parser.add_argument(
         "--strict", action="store_true", default=None, help="Fail on input loss or rendering errors"
@@ -570,6 +587,7 @@ def run_conversion(input_path: Path, args) -> int:
         return 1
 
     # Build render options
+    external = getattr(args, "external", False)
     render_options = RenderOptions(
         include_cover=False if args.no_cover else None,
         include_toc=False if args.no_toc else None,
@@ -577,12 +595,12 @@ def run_conversion(input_path: Path, args) -> int:
         separator_mode=getattr(args, "separator_mode", None),
         profile=getattr(args, "profile", None),
         theme=getattr(args, "theme", None),
-        strict=getattr(args, "strict", None),
+        strict=True if external else getattr(args, "strict", None),
         confidential=getattr(args, "confidential", None),
         charts=getattr(args, "charts", None),
         preset=getattr(args, "preset", None),
         house=str(Path(args.house).resolve()) if getattr(args, "house", None) else None,
-        term_tags=getattr(args, "term_tags", None),
+        term_tags=False if external else getattr(args, "term_tags", None),
         asset_roots=tuple(getattr(args, "asset_root", ())),
         limits=limits,
     )
@@ -636,13 +654,34 @@ def run_conversion(input_path: Path, args) -> int:
             md_file_path=str(actual_input),
             output_path=args.output_file,
             render_options=render_options,
+            review=external,
         )
-        output_path = converter.convert()
+        if external:
+            destination = generate_output_path(
+                input_path,
+                args.output_file or str(input_path.with_name(f"{input_path.stem}-external.docx")),
+            )
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            reserved = reserve_unused_path(
+                destination, str(int(time.time())), include_original=True
+            )
+            converter.output_path = str(reserved)
+            saved = None
+            try:
+                saved = converter.convert()
+            finally:
+                if saved is None or Path(saved) != reserved:
+                    reserved.unlink(missing_ok=True)
+            output_path = saved
+        else:
+            output_path = converter.convert()
 
         print(f"\n{'=' * 65}")
         print("  Conversion complete!")
         print(f"  Input:  {actual_input}")
         print(f"  Output: {output_path}")
+        if converter.readiness is not None:
+            print(converter.readiness["summary"])
         print(f"{'=' * 65}\n")
         return 0
 
