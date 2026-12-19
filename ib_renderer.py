@@ -107,6 +107,7 @@ from document_model import (
     CaptionNumber,
     Chart,
     ConfirmationBlock,
+    DefaultIdentity,
     DefaultTitle,
     InferredText,
     caption_bookmark_name,
@@ -117,6 +118,7 @@ from document_model import (
 )
 from document_profiles import (
     RenderOptions,
+    apply_theme,
     default_metadata,
     document_status,
     document_version,
@@ -201,6 +203,8 @@ from office_layout import (
 from ooxml_order import insert_ordered
 from render_styles import STYLE, collect_raster_font_diagnostics, use_style
 from render_styles import IBStyle as IBStyle
+from report_notices import DEFAULT_COVER, DEFAULT_SECTIONS, ReportNotices, read_report_house
+from report_pair import last_block, pair_chart, pair_index
 from term_sheet import (
     TermSheetTexts,
     confirmation_has_text,
@@ -237,7 +241,8 @@ class CoverRenderer:
 
     include_disclaimer: bool = True
 
-    _COVER_DISCLAIMER_TEXT = (
+    _COVER_DISCLAIMER_TEXT = DEFAULT_COVER
+    _LEGACY_COVER = (
         "당행은 해당 문서에 최대한 정확하고 완전한 정보를 담고자 노력하였으나, 오류와 중요정보의 "
         "누락이 있을 수 있으며, 정보의 정확성, 완전성 및 적정성을 보장하지 않습니다. 이 문서는 "
         "고객의 이해를 돕기 위하여 작성된 설명자료에 불과하므로, 고객은 각자의 책임으로 개별 계약서나 "
@@ -250,7 +255,7 @@ class CoverRenderer:
     def __init__(self, doc: DocxDocument):
         self.doc = doc
 
-    def render(self, metadata):
+    def render(self, metadata, *, notice: str = _LEGACY_COVER):
         """Render upgraded professional IB cover page.
 
         A title read from a heading with an HTML `<sup>`/`<sub>` pair is written
@@ -272,8 +277,8 @@ class CoverRenderer:
         )
         ticker = metadata.ticker.strip()
         sector = metadata.sector.strip()
-        analyst = metadata.analyst.strip()
-        company = metadata.company.strip()
+        analyst = "" if isinstance(metadata.analyst, DefaultIdentity) else metadata.analyst.strip()
+        company = "" if isinstance(metadata.company, DefaultIdentity) else metadata.company.strip()
         subject_company = metadata.extra.get("subject_company", "").strip()
         date_text = metadata.extra.get("date", "").strip()
         recipient = metadata.extra.get("recipient", "").strip()
@@ -286,9 +291,7 @@ class CoverRenderer:
 
         if (
             not ticker
-            and self._is_meaningful_metadata_value(
-                institution, style_default="Korea Development Bank"
-            )
+            and self._is_meaningful_metadata_value(institution)
             and title.startswith(institution)
         ):
             stripped_title = title[len(institution) :].strip(" :-")
@@ -327,9 +330,7 @@ class CoverRenderer:
         self._add_spacer(2)
 
         # Security / company identifier
-        if self._is_meaningful_metadata_value(
-            cover_identity, style_default="Korea Development Bank"
-        ):
+        if self._is_meaningful_metadata_value(cover_identity):
             id_para = self.doc.add_paragraph()
             id_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
             id_run = id_para.add_run(cover_identity)
@@ -387,12 +388,12 @@ class CoverRenderer:
         )
 
         self._add_spacer(1)
-        if getattr(self, "include_disclaimer", True):
-            self._render_cover_disclaimer_table()
+        if self.include_disclaimer and notice:
+            self._render_cover_disclaimer_table(notice)
 
         self.doc.add_page_break()
 
-    def _render_cover_disclaimer_table(self):
+    def _render_cover_disclaimer_table(self, notice: str):
         """Render cover disclaimer table."""
         table = self.doc.add_table(rows=1, cols=1)
         table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -408,7 +409,7 @@ class CoverRenderer:
         paragraph.paragraph_format.space_before = Pt(2)
         paragraph.paragraph_format.space_after = Pt(2)
 
-        run = paragraph.add_run(self._COVER_DISCLAIMER_TEXT)
+        run = paragraph.add_run(notice)
         FontStyler.apply_run_style(
             run,
             font_name=STYLE.COVER_FONT,
@@ -461,9 +462,9 @@ class CoverRenderer:
         if analysis_basis:
             rows.append(("Analysis Basis", analysis_basis))
 
-        if self._is_meaningful_metadata_value(analyst, style_default="DCM Team 1"):
+        if self._is_meaningful_metadata_value(analyst):
             rows.append(("Prepared By", analyst))
-        if self._is_meaningful_metadata_value(company, style_default="Korea Development Bank"):
+        if self._is_meaningful_metadata_value(company):
             rows.append(("Institution", company))
         if self._is_meaningful_metadata_value(sector, style_default="SECTOR"):
             rows.append(("Sector", sector))
@@ -544,7 +545,8 @@ class CoverRenderer:
 class DisclaimerRenderer:
     """Renders disclaimer page"""
 
-    _SECTIONS = [
+    _SECTIONS = DEFAULT_SECTIONS
+    _LEGACY_SECTIONS = [
         (
             "면책 조항",
             "본 자료는 해당 문서에 최대한 정확하고 완전한 정보를 담고자 노력하였으나, "
@@ -573,12 +575,12 @@ class DisclaimerRenderer:
     def __init__(self, doc: DocxDocument):
         self.doc = doc
 
-    def render(self, company: str):
+    def render(self, company: str, *, notices: ReportNotices | None = None):
         """Render standard IB disclaimer page"""
         self.doc.add_page_break()
         self.doc.add_heading("면책 조항", level=1)
 
-        for title, content in self._SECTIONS:
+        for title, content in notices.sections if notices else self._LEGACY_SECTIONS:
             title_para = self.doc.add_paragraph()
             title_run = title_para.add_run(title)
             FontStyler.apply_run_style(
@@ -591,7 +593,7 @@ class DisclaimerRenderer:
             title_para.paragraph_format.space_before = Pt(4)
             title_para.paragraph_format.space_after = Pt(3)
 
-            for line in self._split_content_lines(content):
+            for line in content.splitlines() if notices else self._split_content_lines(content):
                 content_para = self.doc.add_paragraph(style=STYLE.STYLE_IB_BODY)
                 content_para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
                 content_para.paragraph_format.line_spacing = 1.2
@@ -605,19 +607,26 @@ class DisclaimerRenderer:
                     color=STYLE.MEDIUM_GRAY,
                 )
 
-        # Copyright
+        copyright_line = notices.copyright_line if notices else self.copyright_line(company)
+        if not copyright_line:
+            return
         self.doc.add_paragraph()
 
         copy_para = self.doc.add_paragraph()
         copy_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        year = time.strftime("%Y")
-        copy_run = copy_para.add_run(f"(c) {year} {company}. All rights reserved.")
+        copy_run = copy_para.add_run(copyright_line)
         FontStyler.apply_run_style(
             copy_run,
             font_size=STYLE.SMALL_SIZE,
             italic=True,
             color=STYLE.MEDIUM_GRAY,
         )
+
+    @staticmethod
+    def copyright_line(company: str) -> str:
+        if not company or isinstance(company, DefaultIdentity):
+            return ""
+        return f"(c) {time.strftime('%Y')} {company}. All rights reserved."
 
     @staticmethod
     def _split_content_lines(content: str) -> list[str]:
@@ -678,6 +687,7 @@ class IBDocumentRenderer:
         self.charts = False
         self.chart_style = "standard"
         self.term_sheet_texts: TermSheetTexts | None = None
+        self.report_house_texts: tuple[str, ...] = ()
         self._term_sheet = False
         self._reset_document()
 
@@ -723,6 +733,7 @@ class IBDocumentRenderer:
             The rendered document; strict rejections occur before callers can save it.
         """
         self._composing = False
+        self.report_house_texts = ()
         # A fresh list on entry: a render rejected before composition must not
         # leave the previous document's warnings behind.
         self.warnings = []
@@ -795,9 +806,15 @@ class IBDocumentRenderer:
             if isinstance(model.metadata.title, DefaultTitle):
                 model.metadata.title = new_defaults.title
             for field_name in ("company", "sector", "analyst"):
-                if getattr(model.metadata, field_name) == getattr(old_defaults, field_name):
+                value = getattr(model.metadata, field_name)
+                default = getattr(old_defaults, field_name)
+                if type(value) is type(default) and value == default:
                     setattr(model.metadata, field_name, getattr(new_defaults, field_name))
             model.metadata.profile = resolved.profile.name
+        if isinstance(model.metadata.company, DefaultIdentity):
+            model.metadata.company = ""
+        if isinstance(model.metadata.analyst, DefaultIdentity):
+            model.metadata.analyst = ""
         with document_validation():
             if not resolved.profile.is_ib:
                 validate_office_metadata(model.metadata)
@@ -806,6 +823,28 @@ class IBDocumentRenderer:
                 validate_term_sheet_metadata(model.metadata)
             self.term_sheet_texts = resolve_term_sheet_texts(
                 model.metadata, resolved.house, document_house=self.options.house is None
+            )
+        report_house = resolved.house if resolved.profile.is_ib else None
+        if report_house is not None:
+            notices = read_report_house(
+                report_house,
+                limits,
+                allowed_roots=roots if self.options.house is None else None,
+            )
+            if notices.institution:
+                with document_validation():
+                    if model.metadata.company and model.metadata.company != notices.institution:
+                        raise ValueError("Report house institution conflicts with company")
+                    model.metadata.company = notices.institution
+            if resolved.disclaimer:
+                self.report_house_texts = notices.shown_texts(resolved.cover)
+        else:
+            notices = ReportNotices(
+                CoverRenderer._COVER_DISCLAIMER_TEXT,
+                DisclaimerRenderer._SECTIONS,
+                DisclaimerRenderer.copyright_line(model.metadata.company)
+                if resolved.disclaimer
+                else "",
             )
         with _metadata_text("title"):
             report_title_block = (
@@ -873,6 +912,13 @@ class IBDocumentRenderer:
             self.options.theme is None, errors=(ValueError, OSError, yaml.YAMLError)
         ):
             style_values = load_style(resolved.profile, resolved.theme)
+        if notices.design:
+            with document_validation():
+                package_style = apply_theme(
+                    load_style(resolved.profile), resolved.profile, dict(notices.design)
+                )
+                if resolved.theme is None:
+                    style_values = package_style
         self._composing = True
         with (
             use_style(style_values),
@@ -887,10 +933,12 @@ class IBDocumentRenderer:
                 model.metadata,
                 cover=resolved.cover,
                 opening=report_title_block or opening_title,
-                disclaimer=resolved.disclaimer,
+                disclaimer=resolved.disclaimer and report_house is None,
                 confidential=resolved.confidential,
                 parsed=model.parsed_profile is not None,
             )
+            for text in self.report_house_texts:
+                TextParser.check_text(text, "report house", markdown=False)
             if model.parsed_profile is None:
                 self._check_unparsed_texts(model)
             self.styler.setup_document()
@@ -911,7 +959,7 @@ class IBDocumentRenderer:
             if resolved.cover:
                 self.cover_renderer.include_disclaimer = resolved.disclaimer
                 with _metadata_text("cover"):
-                    self.cover_renderer.render(model.metadata)
+                    self.cover_renderer.render(model.metadata, notice=notices.cover)
             title_inserted = False
             if report_title_block:
                 # The opening validates the attendee list itself for the report profiles.
@@ -936,7 +984,15 @@ class IBDocumentRenderer:
             # The title H1 was already removed from the render copy for these paths.
             skipped_title = report_title_block or term_sheet or opening_title
             office_closed = False
+            with document_validation():
+                paired = pair_index(model, resolved.profile.is_ib and self.charts)
+            before_table = None
+            before_chart = None
             for idx, element in enumerate(model.elements):
+                if idx == paired:
+                    before_table = last_block(self.doc)
+                if paired is not None and idx == paired + 1:
+                    before_chart = last_block(self.doc)
                 if idx == appendix_index:
                     with _metadata_text("closing"):
                         render_office_closing(
@@ -959,7 +1015,10 @@ class IBDocumentRenderer:
                 if element.element_type not in {ElementType.BULLET_LIST, ElementType.NUMBERED_LIST}:
                     self.list_renderer.numbering.reset()
                 try:
-                    self._render_element(element)
+                    if paired is not None and idx == paired + 1:
+                        self._render_element(element, paired=True)
+                    else:
+                        self._render_element(element)
                 except InputLimitError:
                     raise
                 except Exception as exc:
@@ -972,6 +1031,9 @@ class IBDocumentRenderer:
                         italic=True,
                         color=STYLE.RED,
                     )
+                if paired is not None and idx == paired + 1:
+                    with document_validation():
+                        pair_chart(self.doc, before_table, before_chart)
             self._check_caption_order(caption_numbers)
             if not office_closed:
                 with _metadata_text("closing"):
@@ -984,7 +1046,7 @@ class IBDocumentRenderer:
                 )
             if resolved.disclaimer:
                 with _metadata_text("disclaimer (company)"):
-                    self.disclaimer_renderer.render(model.metadata.company)
+                    self.disclaimer_renderer.render(model.metadata.company, notices=notices)
             # Every block that can follow a separator now exists.
             self._move_separator_breaks()
             sender = model.metadata.extra.get("sender", {})
@@ -1021,8 +1083,8 @@ class IBDocumentRenderer:
                 "ib_generated" if resolved.profile.name == "ib-report" else resolved.profile.name
             )
             self._apply_term_controls(term_runs)
-            if "checks" in model.metadata.extra:
-                # Stored so docx-audit can re-evaluate the relations after edits in Word.
+            if resolved.term_tags and "checks" in model.metadata.extra:
+                # Checks include even non-displayed inputs. Only internal copies carry them.
                 with document_validation(errors=(ValueError, AttributeError)):
                     checks_json = checks_to_json(
                         parse_checks(model.metadata.extra["checks"]),
@@ -1356,7 +1418,7 @@ class IBDocumentRenderer:
         self._bookmark_id += 1
         return self._bookmark_id
 
-    def _render_element(self, element: Element):
+    def _render_element(self, element: Element, *, paired: bool = False):
         """Render a single element based on its type"""
 
         etype = element.element_type
@@ -1431,7 +1493,10 @@ class IBDocumentRenderer:
             if self.charts:
                 try:
                     picture = self.chart_renderer.render(
-                        chart, self.chart_style, caption_prefix(chart)
+                        chart,
+                        self.chart_style,
+                        caption_prefix(chart),
+                        width_fraction=0.45 if paired else 1,
                     )
                     self._add_semantic_bookmark(picture, ElementType.CHART.name)
                     return

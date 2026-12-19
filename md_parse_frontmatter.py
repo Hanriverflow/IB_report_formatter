@@ -7,6 +7,7 @@ import yaml
 
 from document_model import (
     CrossReference,
+    DefaultIdentity,
     DefaultTitle,
     DocumentMetadata,
     DocumentModel,
@@ -105,10 +106,12 @@ class FrontmatterParser:
                 # Without a title the profile's stand-in (DefaultTitle) stays marked.
                 metadata.title = str(data["title"])
             metadata.subtitle = str(data.get("subtitle", metadata.subtitle))
-        metadata.company = str(data.get("company", metadata.company))
+        if "company" in data:
+            metadata.company = "" if data["company"] is None else str(data["company"])
         metadata.ticker = str(data.get("ticker", metadata.ticker))
         metadata.sector = str(data.get("sector", metadata.sector))
-        metadata.analyst = str(data.get("analyst", metadata.analyst))
+        if "analyst" in data:
+            metadata.analyst = "" if data["analyst"] is None else str(data["analyst"])
 
         # Store extra fields
         known_keys = {"title", "subtitle", "company", "ticker", "sector", "analyst", "profile"}
@@ -122,6 +125,7 @@ class FrontmatterParser:
             "attendees",
             "letter",
             "charts",
+            "paired_table",
             "preset",
             "house",
             "terms",
@@ -250,7 +254,7 @@ def _infer_metadata_from_elements(
         if title_heading is not None:
             metadata.title = title_heading.text.strip()
 
-    if allow_company_inference and metadata.company == "Korea Development Bank":
+    if allow_company_inference and isinstance(metadata.company, DefaultIdentity):
         inferred_company = _infer_company_from_title(metadata.title)
         if inferred_company:
             metadata.extra.setdefault("subject_company", InferredText.read(inferred_company))
@@ -304,13 +308,10 @@ def _infer_metadata_from_elements(
         field_name, extra_key = mapped
         if field_name == "extra" and extra_key:
             metadata.extra.setdefault(extra_key, value)
-        elif field_name and getattr(metadata, field_name, "") in {
-            "",
-            "IB Report",
-            "SECTOR",
-            "DCM Team 1",
-            "Korea Development Bank",
-        }:
+        elif field_name and (
+            isinstance(getattr(metadata, field_name), DefaultIdentity)
+            or getattr(metadata, field_name) in {"", "SECTOR"}
+        ):
             setattr(metadata, field_name, value)
     return title_heading
 

@@ -250,8 +250,10 @@ class DocxOutputConverter(OutputConverter):
         sink = kwargs.get("render_warnings")
         if sink is not None:
             sink.extend(renderer.warnings)
-        # A caller's list receives the house wording the renderer wrote (term sheets).
+        # Keep the selected institution's wording out of prose suggestions.
         house_sink = kwargs.get("house_texts")
+        if house_sink is not None:
+            house_sink.extend(renderer.report_house_texts)
         texts = getattr(renderer, "term_sheet_texts", None)
         if house_sink is not None and texts is not None:
             confirmation = texts.confirmation

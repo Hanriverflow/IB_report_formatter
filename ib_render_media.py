@@ -542,7 +542,12 @@ class ChartRenderer:
         self.doc = doc
 
     def render(
-        self, chart: Chart, style: str = "standard", caption_prefix: Sequence[TextRun] = ()
+        self,
+        chart: Chart,
+        style: str = "standard",
+        caption_prefix: Sequence[TextRun] = (),
+        *,
+        width_fraction: float = 1,
     ) -> Paragraph:
         """Render an enabled chart; the orchestrator handles diagnostic fallbacks.
 
@@ -574,7 +579,7 @@ class ChartRenderer:
         left_margin, right_margin = section.left_margin, section.right_margin
         if page_width is None or left_margin is None or right_margin is None:
             raise ValueError("chart requires explicit page width and margins")
-        width = min(6.0, (page_width - left_margin - right_margin) / 914400)
+        width = min(6.0, (page_width - left_margin - right_margin) / 914400 * width_fraction)
         if width <= 0:
             raise ValueError("chart requires a positive content width")
         numbered = isinstance(chart, NumberedChart)

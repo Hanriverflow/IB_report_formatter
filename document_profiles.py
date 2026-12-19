@@ -422,6 +422,11 @@ def load_style(profile: DocumentProfile, theme: str | None = None) -> IBStyle:
     path = Path(theme)
     data = load_yaml(path.read_text(encoding="utf-8-sig"))
     validate_xml_strings(data)
+    return apply_theme(style, profile, data)
+
+
+def apply_theme(style: IBStyle, profile: DocumentProfile, data: object) -> IBStyle:
+    """Validate a theme using the same rules for files and self-contained report houses."""
     if not isinstance(data, dict):
         raise ValueError("Theme must be a YAML mapping")
     aliases = {

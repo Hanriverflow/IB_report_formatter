@@ -19,20 +19,6 @@
     <w:p>
       <w:pPr>
         <w:pStyle w:val="IBBody"/>
-        <w:keepNext/>
-      </w:pPr>
-      <w:r>
-        <w:rPr>
-          <w:rFonts w:ascii="Calibri" w:eastAsia="Malgun Gothic" w:hAnsi="Calibri"/>
-          <w:b w:val="0"/>
-          <w:sz w:val="21"/>
-        </w:rPr>
-        <w:t>작성자: DCM Team 1</w:t>
-      </w:r>
-    </w:p>
-    <w:p>
-      <w:pPr>
-        <w:pStyle w:val="IBBody"/>
       </w:pPr>
       <w:r>
         <w:rPr>

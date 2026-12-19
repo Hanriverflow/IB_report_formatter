@@ -696,6 +696,10 @@ class DefaultTitle(str):
     """
 
 
+class DefaultIdentity(str):
+    """Legacy parser default, never a supplied institution or byline."""
+
+
 class InferredText(str):
     """A metadata value an IB profile read from a leading body paragraph.
 
@@ -724,10 +728,10 @@ class DocumentMetadata:
 
     title: str = DefaultTitle("IB Report")
     subtitle: str = ""
-    company: str = "Korea Development Bank"
+    company: str = DefaultIdentity("Korea Development Bank")
     ticker: str = ""
     sector: str = "SECTOR"
-    analyst: str = "DCM Team 1"
+    analyst: str = DefaultIdentity("DCM Team 1")
     extra: dict[str, Any] = field(default_factory=dict)
     profile: str = "ib-report"
     # Parsed runs for title/subtitle/date when terms are substituted; empty otherwise.

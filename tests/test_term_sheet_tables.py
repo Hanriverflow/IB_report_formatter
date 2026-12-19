@@ -271,6 +271,19 @@ def test_tables_without_merges_render_byte_identically(profile: str, monkeypatch
     content = profile_markdown(profile, LEGACY_BODY, LEGACY_SPECS)
     _, saved = render(content, include_cover=False, include_toc=False, include_disclaimer=False)
     body = etree.tostring(saved.element.body, encoding="unicode")
+    if profile == "ib-report":
+        assert hashlib.sha256(body.encode("utf-8")).hexdigest() == (
+            "896624fb755d9b4020e1424d57723ba740aab47d6fa75433bdcd7115e0064c04"
+        )
+        # The old whole-body digest includes the former implicit byline, outside the tables.
+        explicit = content.replace("---\n", "---\nanalyst: DCM Team 1\n", 1)
+        _, previous = render(
+            explicit, include_cover=False, include_toc=False, include_disclaimer=False
+        )
+        assert [etree.tostring(t) for t in tables(saved)] == [
+            etree.tostring(t) for t in tables(previous)
+        ]
+        body = etree.tostring(previous.element.body, encoding="unicode")
     assert hashlib.sha256(body.encode("utf-8")).hexdigest() == LEGACY_DIGESTS[profile]
 
 
