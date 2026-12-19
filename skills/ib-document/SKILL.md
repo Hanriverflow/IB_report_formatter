@@ -48,6 +48,10 @@ Copy the images, the house file and its logo that the document needs into the jo
 
 The runner always uses strict mode and has no option to add allowed folders or raise input limits. Limits apply to Markdown bytes, cells per table, list nesting, image bytes and image pixels. Read each coded diagnostic in `result.json`: for `asset_outside_root`, copy the required files into the job folder and update relative references; for a `limit_*` rejection, use the reported limit and measured value to reduce or split the input, table or image. Preserve source facts and retry in a new output directory within the repair allowance below.
 
+### Optional data-backed memo
+
+For a new maturity, credit, performance, PF, securitization or acquisition memo that fits the evidence, read `PLUGIN_ROOT/docs/data-report.md` and `PLUGIN_ROOT/docs/practical-report.md`. Use the verified plugin launcher's `data-report` command. Bind only the user's specified workbook and confirmed numeric cells. Do not guess units, dates, basis or cell meanings. Keep the ledger and generated paragraph checks distinct from independent evidence. Record omissions and conflicts. Regenerate after changes. Never send the job folder or treat cached formula values as fresh calculations. For a requested local distribution copy, inspect every Word page and PDF page, then follow the reviewed-copy procedure. Do not infer approval from HTML or a manifest.
+
 ## Strict render and bounded repair
 
 Invoke the launcher from the user's workspace, replacing every placeholder with a verified absolute path:
@@ -73,6 +77,10 @@ uv run --no-project --python 3.12 python "/absolute/plugin/scripts/plugin_runtim
 4. Read `text_changes`. `status: compared` with an empty `changes` list means the shown text is the same; any other status means nothing was compared, so say that. Every entry of `changes` must be something the user asked for. Undo any other entry in the draft and render again (this counts toward the repair allowance), or, when it necessarily follows from the request (a renumbered heading, a total), report it as a consequence. Only text is compared: report changes to formatting, pictures or tables' shape yourself.
 5. Read `locked_text`. A `missing` finding is locked wording that changed or is absent; its `nearest` paragraph shows where. Restore it unless the user asked for that change. `too_short` lines were not checked.
 
+### Additional version review
+
+For a revision with earlier artifacts, consult `PLUGIN_ROOT/docs/revision-review.md` and use the verified plugin launcher's `review` command for a separate, numbered internal review. Supply the original render folders and their exact drafts, or the data-job roots. If only Word copies exist, say that chart values were not compared. Declare editable headings and locked paragraphs only as instructed. Review page signals separately from actual human page inspection; never send the history or a result JSON with an external copy.
+
 ## Declared checks
 
 When the user, the house or the source fixes which expressions are one term, or which items the document must contain, write that to `document-checks.json` and add `--document-checks "/absolute/job/document-checks.json"` to the render command:
@@ -90,6 +98,8 @@ When the user, the house or the source fixes which expressions are one term, or 
 - A `status` other than `checked` means nothing was read for that entry: say so. An item that is found says the words are there, not that the clause is right.
 
 ## Review and deliver
+
+Read `delivery_readiness` and the Korean `review.txt` before handoff. `hold` means do not submit; `review_required` still needs source and page review. Do not report `ok` or `status: final` as approval. For an external copy, rerender with `--external` into a separate new directory using the same source and declared checks. Keep `review.txt`, `result.json` and the tagged copy internal. Check actual text, local links and photo metadata; the flag removes calculation properties and term controls, not those contents. An IB report house contains a required `disclaimer` and optional `cover_notice`, `approval`, `confidentiality` and `copyright` as plain text; use only supplied wording, not the term-sheet format.
 
 After authoring, perform a distinct review pass against the source. Report separately:
 

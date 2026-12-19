@@ -35,6 +35,10 @@ Copy the images, the house file and its logo that the document needs into the jo
 
 The runner always uses strict mode and has no option to add allowed folders or raise input limits. Limits apply to Markdown bytes, cells per table, list nesting, image bytes and image pixels. Read each coded diagnostic in `result.json`: for `asset_outside_root`, copy the required files into the job folder and update relative references; for a `limit_*` rejection, use the reported limit and measured value to reduce or split the input, table or image. Preserve source facts and retry in a new output directory within the repair allowance below.
 
+### Optional data-backed memo
+
+For a new maturity, credit, performance, PF, securitization or acquisition memo that fits the evidence, read `docs/data-report.md` and `docs/practical-report.md`. Use `uv run python scripts/data_report.py /absolute/job/brief.json --output-dir /absolute/job/new-run`. Bind only the user's specified workbook and confirmed numeric cells. Do not guess units, dates, basis or cell meanings. Keep the ledger and generated paragraph checks distinct from independent evidence. Record omissions and conflicts. Regenerate after changes. Never send the job folder or treat cached formula values as fresh calculations. For a requested local distribution copy, inspect every Word page and PDF page, then follow the reviewed-copy procedure. Do not infer approval from HTML or a manifest.
+
 ## Render and repair
 
 Use the repository environment (`uv sync --locked`; Python 3.12+). Check existing tools first; if setup fails, report the concrete prerequisite instead of pretending rendering succeeded. The user does not need a project-specific LLM API key. Codex and dependency installation can require internet access.
@@ -62,6 +66,10 @@ uv run python scripts/agent_render.py /absolute/job/draft-02.md --output-dir /ab
 4. Read `text_changes`. `status: compared` with an empty `changes` list means the shown text is the same; any other status means nothing was compared, so say that. Every entry of `changes` must be something the user asked for. Undo any other entry in the draft and render again (this counts toward the repair allowance), or, when it necessarily follows from the request (a renumbered heading, a total), report it as a consequence. Only text is compared: report changes to formatting, pictures or tables' shape yourself.
 5. Read `locked_text`. A `missing` finding is locked wording that changed or is absent; its `nearest` paragraph shows where. Restore it unless the user asked for that change. `too_short` lines were not checked.
 
+### Additional version review
+
+For a revision with earlier artifacts, consult `docs/revision-review.md` and use `scripts/review_revision.py` for a separate, numbered internal review. Supply the original render folders and their exact drafts, or the data-job roots. If only Word copies exist, say that chart values were not compared. Declare editable headings and locked paragraphs only as instructed. Review page signals separately from actual human page inspection; never send the history or a result JSON with an external copy.
+
 ## Declared checks
 
 When the user, the house or the source fixes which expressions are one term, or which items the document must contain, write that to `document-checks.json` and add `--document-checks "/absolute/job/document-checks.json"` to the render command:
@@ -79,6 +87,8 @@ When the user, the house or the source fixes which expressions are one term, or 
 - A `status` other than `checked` means nothing was read for that entry: say so. An item that is found says the words are there, not that the clause is right.
 
 ## Review and deliver
+
+Read `delivery_readiness` and the Korean `review.txt` before handoff. `hold` means do not submit; `review_required` still needs source and page review. Do not report `ok` or `status: final` as approval. For an external copy, rerender with `--external` into a separate new directory using the same source and declared checks. Keep `review.txt`, `result.json` and the tagged copy internal. Check actual text, local links and photo metadata; the flag removes calculation properties and term controls, not those contents. An IB report house contains a required `disclaimer` and optional `cover_notice`, `approval`, `confidentiality` and `copyright` as plain text; use only supplied wording, not the term-sheet format.
 
 Compare all material claims with source evidence in a distinct review pass after authoring. Report separate statuses:
 

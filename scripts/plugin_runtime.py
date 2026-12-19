@@ -114,7 +114,7 @@ def execute(arguments: argparse.Namespace) -> int:
     cache = cache_directory(arguments.cache_dir)
     if cache.is_relative_to(root):
         raise ValueError("Cache directory must be outside the plugin installation")
-    if arguments.command == "render" and Path(arguments.output_dir).resolve().is_relative_to(root):
+    if arguments.command != "setup" and Path(arguments.output_dir).resolve().is_relative_to(root):
         raise ValueError("Output directory must be outside the plugin installation")
     uv = shutil.which("uv")
     if uv is None:
@@ -170,24 +170,39 @@ def execute(arguments: argparse.Namespace) -> int:
                 )
             )
             return 0
-        command = [
-            str(python),
-            "-B",
-            str(root / "scripts/agent_render.py"),
-            arguments.source,
-            "--output-dir",
-            arguments.output_dir,
-        ]
-        if arguments.profile is not None:
-            command.extend(["--profile", arguments.profile])
-        if arguments.expected_terms is not None:
-            command.extend(["--expected-terms", arguments.expected_terms])
-        if arguments.previous_docx is not None:
-            command.extend(["--previous-docx", arguments.previous_docx])
-        if arguments.locked_text is not None:
-            command.extend(["--locked-text", arguments.locked_text])
-        if arguments.document_checks is not None:
-            command.extend(["--document-checks", arguments.document_checks])
+        script = {
+            "render": "agent_render.py",
+            "data-report": "data_report.py",
+            "review": "review_revision.py",
+            "reviewed-copy": "reviewed_copy.py",
+        }[arguments.command]
+        command = [str(python), "-B", str(root / "scripts" / script), arguments.source]
+        command.extend(["--output-dir", arguments.output_dir])
+        for option in (
+            "profile",
+            "expected_terms",
+            "previous_docx",
+            "locked_text",
+            "document_checks",
+            "workbook",
+            "presentation",
+            "institution",
+            "document_id",
+            "version",
+            "draft",
+            "previous",
+            "previous_draft",
+            "policy",
+            "pages",
+            "previous_pages",
+            "reviewed_manifest",
+            "revision",
+        ):
+            value = getattr(arguments, option, None)
+            if value is not None:
+                command.extend(["--" + option.replace("_", "-"), value])
+        if getattr(arguments, "external", False):
+            command.append("--external")
         # Deliberately inherit the user's cwd: relative input, expected-terms and
         # output paths must retain the same meaning as the original invocation.
         return subprocess.run(command, env=env, check=False).returncode
@@ -206,10 +221,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     render = commands.add_parser(
         "render", help="Ensure dependencies and render using the shared engine"
     )
-    for command in (setup, render):
+    data = commands.add_parser("data-report", help="Prepare and check a data-backed IB memo")
+    data.add_argument("--workbook")
+    data.add_argument("--presentation")
+    data.add_argument("--institution")
+    data.add_argument("--document-checks")
+    review = commands.add_parser("review", help="Compare renders and record a private review")
+    review.add_argument("--document-id", required=True)
+    review.add_argument("--version", required=True)
+    for key in ("draft", "previous", "previous-draft", "policy", "pages", "previous-pages"):
+        review.add_argument("--" + key)
+    copies = commands.add_parser("reviewed-copy", help="Copy reviewed external DOCX and PDF")
+    copies.add_argument("--pages", required=True)
+    copies.add_argument("--reviewed-manifest", required=True)
+    copies.add_argument("--revision")
+    for command in (setup, render, data, review, copies):
         command.add_argument("--cache-dir", help=f"External writable cache (or {CACHE_ENV})")
-    render.add_argument("source")
-    render.add_argument("--output-dir", required=True)
+    for command in (render, data, review, copies):
+        command.add_argument("source")
+        command.add_argument("--output-dir", required=True)
+    for command in (render, data):
+        command.add_argument("--external", action="store_true")
     render.add_argument("--profile")
     render.add_argument("--expected-terms")
     render.add_argument("--previous-docx")
