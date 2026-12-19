@@ -29,7 +29,7 @@ Open the extracted source folder itself as a Codex project to learn from example
 
 </details>
 
-**Versions:** engine **2.0.0 (Beta)**; plugin **0.2.0**. These are separate version lines, not successive editions. ZIP and `.plugin` contain the same plugin; Claude web/Cowork execution is not verified. Source availability does not mean a downloadable release has been published. See [verification scope](https://github.com/Hanriverflow/IB_report_formatter/blob/main/docs/verification-plugin-20261008.md).
+**Versions:** engine **2.0.0 (Beta)**; plugin **0.3.0**. These are separate version lines, not successive editions. ZIP and `.plugin` contain the same plugin; Claude web/Cowork execution is not verified. Source availability does not mean a downloadable release has been published. See [verification scope](https://github.com/Hanriverflow/IB_report_formatter/blob/main/docs/verification-plugin-20261008.md).
 
 **Then choose a document profile:** general business (letters, reports, minutes), IB reports/memos, or term sheets with institution-specific YAML settings. All distributions share the same engine; do not select a feature branch for a document type. [Profiles](#profiles) · [Build and release guidance for maintainers](https://github.com/Hanriverflow/IB_report_formatter/blob/main/docs/distribution-build.md)
 
