@@ -554,17 +554,37 @@ class TestIBStyle:
         assert STYLE.BODY_FONT == "Calibri"
         assert STYLE.KOREAN_FONT == "Malgun Gothic"
 
-    def test_font_policy_prefers_macos_font(self):
-        """macOS should prefer a mac-native Korean font first."""
-        from ib_renderer import FontPolicy
-
-        assert FontPolicy.resolve_korean_font("Darwin") == "Apple SD Gothic Neo"
-
-    def test_font_policy_keeps_windows_default(self):
-        """Windows should keep the existing default Korean font."""
+    @pytest.mark.parametrize("system", ["Darwin", "Windows", "Linux"])
+    def test_font_policy_names_the_same_font_on_every_host(self, system):
+        """The font a document names is for its reader, not for the machine that renders it."""
         from ib_renderer import STYLE, FontPolicy
 
-        assert FontPolicy.resolve_korean_font("Windows") == STYLE.KOREAN_FONT
+        assert FontPolicy.resolve_korean_font(system) == STYLE.KOREAN_FONT
+
+    @pytest.mark.parametrize("system", ["Darwin", "Windows", "Linux"])
+    def test_a_document_names_its_configured_korean_font_on_every_host(
+        self, system, tmp_path, monkeypatch
+    ):
+        """A Mac wrote Apple SD Gothic Neo over the theme's font and the sample snapshots."""
+        from docx.oxml.ns import qn
+
+        from document_profiles import RenderOptions
+        from ib_renderer import IBDocumentRenderer
+        from md_parser import MarkdownParser
+
+        monkeypatch.setattr("platform.system", lambda: system)
+        theme = tmp_path / "theme.yaml"
+        theme.write_text("KOREAN_FONT: Test Theme CJK\n", encoding="utf-8")
+        named = {}
+        for name, options in (("default", {}), ("theme", {"theme": str(theme)})):
+            renderer = IBDocumentRenderer(options=RenderOptions(profile="plain", **options))
+            doc = renderer.render(MarkdownParser(profile="plain").parse("가나다 본문"))
+            named[name] = {
+                fonts.get(qn("w:eastAsia"))
+                for fonts in doc.element.body.iter(qn("w:rFonts"))
+                if fonts.get(qn("w:eastAsia"))
+            }
+        assert named == {"default": {"Malgun Gothic"}, "theme": {"Test Theme CJK"}}
 
     def test_style_hex_colors(self):
         """Verify hex color strings are valid."""

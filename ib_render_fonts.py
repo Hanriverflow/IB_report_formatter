@@ -1,7 +1,6 @@
 """Font styling for rendered runs and font choice for rasterized text."""
 
 import logging
-import platform
 
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
@@ -68,20 +67,17 @@ class FontPolicy:
 
     @classmethod
     def resolve_korean_font(cls, system_name: str | None = None) -> str:
-        """Return the preferred Korean font for the current platform."""
-        system = system_name or platform.system() or "Unknown"
-        if system == "Darwin":
-            candidates = ("Apple SD Gothic Neo", STYLE.KOREAN_FONT, "NanumGothic")
-        elif system == "Windows":
-            candidates = (STYLE.KOREAN_FONT, "NanumGothic", "Apple SD Gothic Neo")
-        else:
-            candidates = (STYLE.KOREAN_FONT, "NanumGothic", "Apple SD Gothic Neo")
+        """Return the Korean font a document names: the style's, on every host.
 
-        chosen = candidates[0]
-        logger.debug(
-            "Resolved Korean font for %s: %s (fallbacks: %s)",
-            system,
-            chosen,
-            ", ".join(candidates[1:]) or "none",
-        )
-        return chosen
+        Until 2026-12-20 a Mac named Apple SD Gothic Neo whatever the theme or the
+        institution design said, so the same source gave another document there
+        and Windows readers got a font they do not have. Word for Mac ships the
+        default Malgun Gothic; other Mac viewers substitute their own Korean font.
+
+        Args:
+            system_name: Kept for callers that passed a platform name; not read.
+
+        Returns:
+            The render-scoped style's Korean font.
+        """
+        return str(STYLE.KOREAN_FONT)
