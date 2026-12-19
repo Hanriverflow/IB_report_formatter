@@ -5,8 +5,8 @@ LaTeX equations, Base64 images, and footnotes.
 
 Changelog (ordinary Markdown in a report):
     - FIXED: In the IB profiles a short numbered line that stands in a list
-      (indented, beside another numbered item, or continuing a loose list's
-      numbers) is a list item; only a lone line is still a heading.
+      (indented, or right beside another numbered item) is a list item; a
+      line set apart by blank lines is still a heading.
     - FIXED: A bare `>` inside a callout breaks the line instead of ending the
       box, and a quote line that starts a list item starts on a new line.
 
@@ -1412,7 +1412,7 @@ class MarkdownParser:
             numbered_heading = (
                 match is not None
                 and self._is_numbered_heading(line)
-                and not self._in_numbered_list(lines, i, match, elements, numbered_end)
+                and not self._in_numbered_list(lines, i, match, numbered_end)
             )
             if match and not numbered_heading:
                 indent_level = self._get_indent_level(match.group(1))
@@ -1840,7 +1840,6 @@ class MarkdownParser:
         lines: list[str],
         index: int,
         match: Match[str],
-        elements: list[Element],
         numbered_end: int,
     ) -> bool:
         """Whether a numbered line that looks like a heading stands in a list.
@@ -1848,15 +1847,14 @@ class MarkdownParser:
         The heading rule reads a line alone, so every short item of an
         ordinary list looked like a chapter. A line is a list item when it is
         indented, when the line right before it was read as a numbered item,
-        when the line right after it is a numbered item, or when, blank lines
-        aside, it follows a numbered list whose last top-level item has the
-        number before its own (a loose list).
+        or when the line right after it is a numbered item. A line set apart
+        by blank lines keeps the heading: a chapter after a list that ends one
+        below its number cannot be told from a loose list's next item.
 
         Args:
             lines: The source lines.
             index: Index of the numbered line.
             match: Its `NUMBERED_LIST_PATTERN` match.
-            elements: The elements read so far.
             numbered_end: Index of the line after the last numbered item read.
 
         Returns:
@@ -1864,22 +1862,9 @@ class MarkdownParser:
         """
         if match.group(1) or index == numbered_end:
             return True
-        if index + 1 < len(lines) and self._list_match(
-            self.NUMBERED_LIST_PATTERN, lines[index + 1]
-        ):
-            return True
-        for element in reversed(elements):
-            content = element.content
-            if isinstance(content, tuple):
-                number, item = content
-            elif isinstance(content, ListItem):
-                number, item = "", content
-            else:
-                break
-            if item.indent_level == 0:
-                # A heading's number has at most two digits.
-                return 0 < len(number) <= 2 and int(number) + 1 == int(match.group(2))
-        return False
+        return index + 1 < len(lines) and bool(
+            self._list_match(self.NUMBERED_LIST_PATTERN, lines[index + 1])
+        )
 
     # ── Diagram parsing ─────────────────────────────────────────────────
 

@@ -75,12 +75,27 @@ def test_a_lone_indented_short_numbered_line_is_a_list_item() -> None:
 
 
 @pytest.mark.parametrize("profile", IB_PROFILES)
-def test_a_loose_list_continues_by_its_next_number(profile: str) -> None:
+def test_a_numbered_chapter_after_a_list_that_ends_one_below_its_number_is_a_heading(
+    profile: str,
+) -> None:
+    # A chapter set apart by blank lines cannot be told from a loose list's next
+    # item, so it keeps the reading it had: a legacy chapter stays in the contents.
+    source = (
+        "2. 투자 구조\n\n"
+        "1. 선순위 대출은 가상은행이 주선합니다.\n"
+        "2. 중순위 대출은 가상캐피탈이 인수합니다.\n\n"
+        "3. 리스크 요인\n\n"
+        "본문이다.\n"
+    )
+    assert _kinds(source, profile) == [HEADING, ITEM, ITEM, HEADING, ElementType.PARAGRAPH]
+    source = "1. 개요\n\n본문:\n\n1. 가상 거래의 구조를 설명합니다.\n\n2. 투자 구조\n"
+    assert _kinds(source, profile) == [HEADING, ElementType.PARAGRAPH, ITEM, HEADING]
+
+
+def test_a_loose_list_s_short_later_items_are_still_headings() -> None:
+    # The known limit of that choice: write a loose list without blank lines.
     source = "1. 공급계약 갱신 조건을 서면으로 확인한다.\n\n2. 환경 실사 보고서 수령\n\n3. 담보 설정 완료\n"
-    assert _kinds(source, profile) == [ITEM, ITEM, ITEM]
-
-
-def test_a_loose_list_continues_after_its_sub_items() -> None:
+    assert _kinds(source) == [ITEM, HEADING, HEADING]
     source = (
         "1. 공급계약 갱신 조건을 서면으로 확인한다.\n"
         "    1. 하위 조건 하나\n"
@@ -88,11 +103,14 @@ def test_a_loose_list_continues_after_its_sub_items() -> None:
         "\n"
         "2. 환경 실사 보고서 수령\n"
     )
-    assert _kinds(source) == [ITEM, ITEM, ElementType.BULLET_LIST, ITEM]
+    assert _kinds(source) == [ITEM, ITEM, ElementType.BULLET_LIST, HEADING]
 
 
-def test_a_short_numbered_line_that_does_not_continue_the_list_is_a_heading() -> None:
-    # After a blank line only the next number continues a list.
+def test_a_short_numbered_line_with_an_indented_numbered_line_right_below_is_a_list_item() -> None:
+    assert _kinds("1. 투자 개요\n   1. 세부 사항 하나\n") == [ITEM, ITEM]
+
+
+def test_a_short_numbered_line_after_a_blank_line_is_a_heading() -> None:
     source = "1. 공급계약 갱신 조건을 서면으로 확인한다.\n\n5. 별첨 목록\n\n본문이다.\n"
     assert _kinds(source) == [ITEM, HEADING, ElementType.PARAGRAPH]
     # A list item of another kind before the line starts no numbered list.

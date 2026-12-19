@@ -287,3 +287,42 @@ def test_plain_text_has_no_escape_for_a_term_reference(tmp_path: Path) -> None:
     assert "Term reference {{target}} in the frontmatter subject_company " + NOT_APPLIED in errors
     cells = [cell.text for table in document.tables for row in table.rows for cell in row.cells]
     assert "\\{{target}}" in cells
+
+
+def test_a_declared_term_in_the_term_sheet_confirmation_box_is_reported(tmp_path: Path) -> None:
+    source = """---
+profile: term-sheet
+title: 가상 Term Sheet
+prepared_by: 가상증권㈜
+disclaimer: 가상 거래 검토용 예시이다.
+terms:
+  company: "가상개발㈜"
+  spc: "가상제일차㈜"
+confirmation:
+  intro: "{{company}}은 아래를 확인합니다."
+  items: ["{{spc}} 확인", "`{{spc}}`는 코드"]
+  signature: "{{company}}"
+---
+## 1. 개요
+
+{{company}}의 가상 거래이다.
+
+CONFIRMATION
+"""
+    drawn = source.replace("CONFIRMATION", "```confirmation\n```")
+    document, errors = render(_write(tmp_path, source.replace("CONFIRMATION", "")), strict=False)
+    assert errors == []
+    source = drawn
+    with pytest.raises(StrictValidationError) as rejection:
+        render(_write(tmp_path, source))
+    message = str(rejection.value)
+    assert "{{company}} in the term-sheet confirmation " + NOT_APPLIED in message
+    assert "{{spc}} in the term-sheet confirmation " + NOT_APPLIED in message
+    document, errors = render(_write(tmp_path, source), strict=False)
+    assert _reported(errors) == [
+        "Term reference {{company}} in the term-sheet confirmation " + NOT_APPLIED,
+        "Term reference {{spc}} in the term-sheet confirmation " + NOT_APPLIED,
+    ]
+    shown = "".join(node.text or "" for node in document.element.body.iter(f"{W}t"))
+    assert "{{company}}은 아래를 확인합니다." in shown
+    assert "{{spc}}는 코드" in shown

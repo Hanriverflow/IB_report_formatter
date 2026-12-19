@@ -1492,6 +1492,8 @@ class IBDocumentRenderer:
             texts = self.term_sheet_texts
             confirmation = texts.confirmation if self._term_sheet and texts is not None else None
             if confirmation is not None and confirmation_has_text(confirmation):
+                for text in (confirmation.intro, *confirmation.items, confirmation.signature):
+                    TextParser.check_terms(text, "term-sheet confirmation", markdown=True)
                 render_confirmation(self.doc, confirmation, TextRenderer.render_runs)
             else:
                 # Plan §2-9: without wording, keep the fence losslessly and report it.
