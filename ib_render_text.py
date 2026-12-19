@@ -42,6 +42,10 @@ from term_variables import register_term_run
 
 logger = logging.getLogger("ib_renderer")
 
+_FOOTNOTE_DEFINED: ContextVar[Callable[[int], bool] | None] = ContextVar(
+    "footnote_defined", default=None
+)
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CAPTION NUMBERS
@@ -200,6 +204,30 @@ def reference_preview_text(text: str, runs: list[TextRun]) -> str | None:
 class TextRenderer:
     """Renders text with formatting"""
 
+    @staticmethod
+    @contextmanager
+    def footnote_scope(footnotes: dict[int, str], errors: list[str]) -> Iterator[None]:
+        """Check explicit marks against this render's definitions, even in reparsed text."""
+        reported = set(errors)
+
+        def defined(number: int) -> bool:
+            if number in footnotes:
+                return True
+            # Parsed Markdown normally carries this diagnostic already. Hand-built
+            # runs and text first parsed during composition need it here too.
+            message = f"Undefined footnote: {number}"
+            if message not in reported:
+                reported.add(message)
+                errors.append(message)
+                logger.warning("%s", message)
+            return False
+
+        token = _FOOTNOTE_DEFINED.set(defined)
+        try:
+            yield
+        finally:
+            _FOOTNOTE_DEFINED.reset(token)
+
     # Compiled regex — class-level cache
     # Delimiters must flank their text, as in `TextParser` (`2 * 3` stays literal).
     _BOLD_SPLIT_RE = re.compile(r"(\*\*(?!\s).*?(?<!\s)\*\*)")
@@ -270,6 +298,16 @@ class TextRenderer:
                     )
                 continue
 
+            if run_data.footnote_id is not None:
+                defined = _FOOTNOTE_DEFINED.get()
+                if defined is not None and not defined(run_data.footnote_id):
+                    # Keep the written digits (including leading zeros) at baseline.
+                    digits = (
+                        run_data.text if run_data.text.isdecimal() else str(run_data.footnote_id)
+                    )
+                    run_data = replace(
+                        run_data, text=f"[^{digits}]", superscript=False, footnote_id=None
+                    )
             run = paragraph.add_run(run_data.text)
             # Inline code keeps its literal text in a monospace Latin font.
             run.font.name = STYLE.CODE_FONT if run_data.code else font_name

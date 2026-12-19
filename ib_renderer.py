@@ -879,6 +879,7 @@ class IBDocumentRenderer:
             collect_raster_font_diagnostics() as font_warnings,
             collect_term_runs(resolved.term_tags) as term_runs,
             collect_script_runs(),
+            TextRenderer.footnote_scope(model.footnotes, self.errors),
             use_caption_numbers(self._caption_numbers(model)) as caption_numbers,
             TextParser.reference_scope(reference_scope(caption_numbers)),
         ):
