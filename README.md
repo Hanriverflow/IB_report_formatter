@@ -124,7 +124,7 @@ IB reports and memos no longer print an institution or byline from built-in plac
 | `meeting-minutes` | Title, time, place, attendees, author, body | A4 |
 | `term-sheet` | Deal opening, house boilerplate, merged term tables, confirmation box | A4 |
 
-Profile defaults do not supply factual document content. The four general profiles do not infer financial tables or turn short numbered items into headings. They use neutral styling and editable Word multilevel numbering (decimal → Korean 가나다 → parenthesized decimal). Nest lists using four spaces per level. Legacy IB list behaviour is retained.
+Profile defaults do not supply factual document content. The four general profiles do not infer financial tables or turn short numbered items into headings. They use neutral styling and editable Word multilevel numbering (decimal → Korean 가나다 → parenthesized decimal). Nest lists using four spaces per level. Legacy IB list behaviour is retained: in the IB profiles a lone short numbered line such as `1. 개요` is a heading, while numbered lines that stand together, are indented or continue a list's numbers are list items.
 
 ## Frontmatter
 

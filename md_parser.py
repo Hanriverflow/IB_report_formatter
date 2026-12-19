@@ -3,6 +3,11 @@ MD Parser Module for IB Style Word Report Converter
 Handles parsing of Markdown files including frontmatter, elements, tables,
 LaTeX equations, Base64 images, and footnotes.
 
+Changelog (ordinary Markdown in a report):
+    - FIXED: In the IB profiles a short numbered line that stands in a list
+      (indented, beside another numbered item, or continuing a loose list's
+      numbers) is a list item; only a lone line is still a heading.
+
 Changelog (list marker hang):
     - FIXED: A list marker followed only by whitespace or HTML anchors (`1.   `,
       `-  `, `- <a id="x"></a>`) is text, as `1. ` and `- ` already were; it
@@ -1038,6 +1043,8 @@ class MarkdownParser:
         in_references = False
         chart_number = 0
         last_start = -1
+        # The line after the last numbered-list item read.
+        numbered_end = -1
 
         while i < len(lines):
             # Every pass must consume at least one line. A branch that takes a
@@ -1384,7 +1391,12 @@ class MarkdownParser:
 
             # ── Numbered list ───────────────────────────────────────────────
             match = self._list_match(self.NUMBERED_LIST_PATTERN, raw_line)
-            if match and not self._is_numbered_heading(line):
+            numbered_heading = (
+                match is not None
+                and self._is_numbered_heading(line)
+                and not self._in_numbered_list(lines, i, match, elements, numbered_end)
+            )
+            if match and not numbered_heading:
                 indent_level = self._get_indent_level(match.group(1))
                 number = match.group(2)
                 text, next_idx = self._collect_paragraph(lines, i, first_line=match.group(3))
@@ -1401,11 +1413,11 @@ class MarkdownParser:
                         raw_text="\n".join(lines[i:next_idx]),
                     )
                 )
-                i = next_idx
+                i = numbered_end = next_idx
                 continue
 
             # ── Numbered heading fallback (e.g. "1. 서론") ─────────────────
-            if match and self._is_numbered_heading(line):
+            if numbered_heading:
                 elements.append(
                     Element(
                         element_type=ElementType.NUMBERED_HEADING,
@@ -1803,6 +1815,52 @@ class MarkdownParser:
                 return False
             return True
 
+        return False
+
+    def _in_numbered_list(
+        self,
+        lines: list[str],
+        index: int,
+        match: Match[str],
+        elements: list[Element],
+        numbered_end: int,
+    ) -> bool:
+        """Whether a numbered line that looks like a heading stands in a list.
+
+        The heading rule reads a line alone, so every short item of an
+        ordinary list looked like a chapter. A line is a list item when it is
+        indented, when the line right before it was read as a numbered item,
+        when the line right after it is a numbered item, or when, blank lines
+        aside, it follows a numbered list whose last top-level item has the
+        number before its own (a loose list).
+
+        Args:
+            lines: The source lines.
+            index: Index of the numbered line.
+            match: Its `NUMBERED_LIST_PATTERN` match.
+            elements: The elements read so far.
+            numbered_end: Index of the line after the last numbered item read.
+
+        Returns:
+            True when the line is a list item, not a heading.
+        """
+        if match.group(1) or index == numbered_end:
+            return True
+        if index + 1 < len(lines) and self._list_match(
+            self.NUMBERED_LIST_PATTERN, lines[index + 1]
+        ):
+            return True
+        for element in reversed(elements):
+            content = element.content
+            if isinstance(content, tuple):
+                number, item = content
+            elif isinstance(content, ListItem):
+                number, item = "", content
+            else:
+                break
+            if item.indent_level == 0:
+                # A heading's number has at most two digits.
+                return 0 < len(number) <= 2 and int(number) + 1 == int(match.group(2))
         return False
 
     # ── Diagram parsing ─────────────────────────────────────────────────

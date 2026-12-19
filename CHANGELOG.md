@@ -22,6 +22,10 @@ All notable changes to this project are documented in this file.
 - Fixed: an `identifier_shapes` entry's `heading` is masked like its context, and a marker or heading whose registration number holds a note mark or a zero-width character is masked in every list.
 - Fixed: `prose_style` and `term_variants` no longer quote the digits of a registration number that is partly inline code, in a `context` or in a `mixed_endings` example. They quote from the paragraph's wording with the number masked as the paragraph shows it, code included.
 
+### 2026-12-20 — Ordinary Markdown in a report
+
+- Fixed: in `ib-report` and `ib-memo` the short items of a numbered list are list items. They were drawn as `Heading 2` and entered the table of contents; so were indented sub-items, and the later items of a list whose first item is a sentence. A lone short numbered line (`1. 개요` with blank lines around it and no list before it) is a heading as before.
+
 ### 2026-12-20 — Whole-project review
 
 - Fixed: the runner reports a missing dependency as JSON again (CI on `main` had failed on this since R21–R26).
