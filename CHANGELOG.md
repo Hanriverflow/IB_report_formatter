@@ -19,6 +19,7 @@ All notable changes to this project are documented in this file.
 - Added: `prose_style`'s `double_passive` reads five more stems (`열려진`, `닫혀진`, `모여진`, `바뀌어진`, `놓여진`); the plain passive (`열려 있다`) is not listed.
 - Fixed: a `locked_text` finding's `locked_part` and `shown_part` no longer hold the digits of a registration number when the locked and shown wording differ inside one. The authoring skills and the READMEs now name the two fields, which say where a missing paragraph differs from the nearest one.
 - Fixed: a finding's `context` (`unresolved_markers`, `office_notation`, `abbreviation_reuse`, `term_variants`, `prose_style`) no longer holds digits of a registration number when its 30 characters end inside one, or when the number holds a note mark or a zero-width character. A context is cut from the paragraph with its numbers already masked.
+- Fixed: an `identifier_shapes` entry's `heading` is masked like its context, and a marker or heading whose registration number holds a note mark or a zero-width character is masked in every list.
 
 ### 2026-12-20 — Whole-project review
 

@@ -2470,9 +2470,10 @@ def identifier_shapes(doc: DocxDocument) -> list[dict[str, Any]]:
     and has the check digit of a corporate registration number is that, and
     is not listed; one that passes both is listed with `also_corporate`.
 
-    The list never repeats a number: `masked` and `context` keep its first
-    two digits and its shape. The other lists quote the document as well;
-    the runner passes them through `mask_identifiers` before it reports.
+    The list never repeats a number: `masked`, `context` and `heading` keep
+    its first two digits and its shape. The other lists quote the document
+    as well; the runner passes them through `mask_identifiers` before it
+    reports.
 
     Args:
         doc: Open document to read without modifying it.
@@ -2502,7 +2503,7 @@ def identifier_shapes(doc: DocxDocument) -> list[dict[str, Any]]:
                         "check": check,
                         "also_corporate": corporate,
                         "part": label,
-                        "heading": heading,
+                        "heading": heading and _listed_masked(heading),
                         "context": _context(shown, match.start(), match.end()),
                     }
                 )
@@ -2516,7 +2517,8 @@ def mask_identifiers(value: Any) -> Any:
     paragraph, the paragraph nearest to locked wording), so a number
     `identifier_shapes` lists would be repeated there in full. Every string
     of the value, at any depth, has the numbers that check lists masked as
-    that check masks them; a number it does not list stays as written.
+    that check masks them, read through a note mark or a zero-width character
+    as it reads them; a number it does not list stays as written.
     Comparisons are made before this, on the text as shown. A change's
     `changed_from` and `changed_to`, and a missing locked paragraph's
     `locked_part` and `shown_part`, are worked out again from the masked
@@ -2531,7 +2533,7 @@ def mask_identifiers(value: Any) -> Any:
         The value with its strings masked; keys and other values as given.
     """
     if isinstance(value, str):
-        return _REGISTRATION_RE.sub(_masked_if_listed, value)
+        return _listed_masked(value)
     if isinstance(value, dict):
         masked = {key: mask_identifiers(item) for key, item in value.items()}
         if "changed_from" in value and any(

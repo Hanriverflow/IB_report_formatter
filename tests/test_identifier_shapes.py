@@ -596,3 +596,31 @@ def test_many_markers_beside_numbers_in_one_paragraph_are_quoted_in_linear_time(
     assert time.perf_counter() - started < 10
     assert len(found) == 20_000
     no_digits_of(found, number)
+
+
+@pytest.mark.parametrize("inside", ["", "\u200b"], ids=["as written", "zero-width space"])
+def test_a_number_in_a_heading_is_masked_in_every_entry_under_it(
+    tmp_path: Path, inside: str
+) -> None:
+    number = distinct()
+    written = number[:7] + inside + number[7:]
+    result = quoted(tmp_path, f"## 대표자 {written}\n\n글이다 [확인 필요: 출처].\n")
+    heading = f"대표자 87****-{inside}*******"
+    assert [entry["heading"] for entry in result["identifier_shapes"]] == [heading]
+    assert [entry["heading"] for entry in result["unresolved_markers"]] == [heading]
+    no_digits_of(result, number)
+
+
+@pytest.mark.parametrize("inside", ["\u200b", "[^1]"], ids=["zero-width space", "note mark"])
+def test_a_marker_that_holds_a_number_read_through_what_word_does_not_show_is_masked(
+    tmp_path: Path, inside: str
+) -> None:
+    number = distinct()
+    written = number[:7] + inside + number[7:]
+    note = "\n[^1]: 가상의 각주이다.\n" if inside == "[^1]" else ""
+    result = quoted(tmp_path, f"글이다 [확인 필요: {written}].\n{note}")
+    (marker,) = result["unresolved_markers"]
+    shown = marker["marker"]
+    assert shown.startswith("[확인 필요: 87****-") and shown.endswith("*******]")
+    assert len(result["identifier_shapes"]) == 1
+    no_digits_of(result, number)
