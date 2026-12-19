@@ -102,3 +102,59 @@ def test_external_default_and_explicit_names_never_replace_an_existing_report(
     assert len(copies) == 3
     for copy in copies:
         assert_external(copy)
+
+
+@pytest.mark.parametrize(
+    ("checks", "terms"),
+    [
+        (["c = = a + b"], {"a": "1", "b": "2", "c": "3"}),
+        ("c = a + b", {"a": "1", "b": "2", "c": "3"}),
+        (["c = a + b"], ["a"]),
+    ],
+)
+@pytest.mark.parametrize("term_tags", [True, False])
+def test_an_untagged_copy_keeps_the_checks_validation(
+    checks: object, terms: object, term_tags: bool
+) -> None:
+    """2026-12-20 review: without tags the stored relations were no longer validated."""
+    from document_model import (
+        DocumentMetadata,
+        DocumentModel,
+        Element,
+        ElementType,
+        Paragraph,
+        TextRun,
+    )
+    from document_profiles import RenderOptions
+    from ib_renderer import IBDocumentRenderer
+    from input_safety import StrictValidationError
+
+    metadata = DocumentMetadata(title="가상 검토", profile="ib-memo")
+    metadata.extra.update(terms=terms, checks=checks)
+    body = Paragraph(text="본문입니다.", runs=[TextRun(text="본문입니다.")])
+    model = DocumentModel(metadata=metadata, elements=[Element(ElementType.PARAGRAPH, body)])
+    renderer = IBDocumentRenderer(options=RenderOptions(term_tags=term_tags, strict=True))
+
+    with pytest.raises(StrictValidationError):
+        renderer.render(model)
+
+
+def test_an_operator_house_design_error_is_not_a_document_rejection(tmp_path: Path) -> None:
+    """2026-12-20 review: an operator argument's error keeps its plain ValueError."""
+    from document_profiles import RenderOptions
+    from ib_renderer import IBDocumentRenderer
+    from input_safety import StrictValidationError
+    from md_parser import parse_markdown_file
+
+    design = "institution: 가상증권\ndisclaimer: 가상 고지\ndesign:\n  body_size: 99\n"
+    (tmp_path / "house.yaml").write_text(design, "utf-8")
+    front = "---\nprofile: ib-report\ntitle: 가상 보고서\n{house}---\n## 검토\n\n본문입니다.\n"
+    (tmp_path / "plain.md").write_text(front.format(house=""), "utf-8")
+    (tmp_path / "named.md").write_text(front.format(house="house: house.yaml\n"), "utf-8")
+
+    options = RenderOptions(house=str(tmp_path / "house.yaml"))
+    with pytest.raises(ValueError, match="body_size") as operator:
+        IBDocumentRenderer(options=options).render(parse_markdown_file(str(tmp_path / "plain.md")))
+    assert not isinstance(operator.value, StrictValidationError)
+    with pytest.raises(StrictValidationError, match="body_size"):
+        IBDocumentRenderer().render(parse_markdown_file(str(tmp_path / "named.md")))
