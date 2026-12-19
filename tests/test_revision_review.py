@@ -266,3 +266,53 @@ def test_a_render_on_hold_keeps_its_review_on_hold(tmp_path: Path) -> None:
     clear = History(tmp_path, "clear", 1)
     assert review(Request(old), clear)["status"] == "review_required"
     assert record(clear)["blockers"] == []
+
+
+@pytest.mark.parametrize("kind", ["nested", "control", "box"])
+def test_text_the_block_readers_skip_is_still_protected(tmp_path: Path, kind: str) -> None:
+    """2026-12-20 review: a Word edit in a nested table, a block content control or a
+    text box under a protected heading was reported as no violation."""
+    from docx import Document
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    base = "## 공개\n\n본문 문장입니다.\n\n## 보호\n\n보호 문단입니다.\n\n|대상|정보|\n|---|---|\n|가|내용|\n"
+    source = render(tmp_path, "source", base)
+
+    def edited(amount: str) -> Material:
+        doc = Document(str(source.path / "document.docx"))
+        anchor = next(p for p in doc.paragraphs if p.text == "보호 문단입니다.")._p
+        run = f"<w:p><w:r><w:t>숨은 조건 {amount}</w:t></w:r></w:p>"
+        if kind == "nested":
+            cell = doc.tables[-1].cell(1, 1)
+            cell.add_table(rows=1, cols=1).cell(0, 0).text = f"숨은 조건 {amount}"
+            cell.add_paragraph("")
+        elif kind == "control":
+            anchor.addnext(
+                parse_xml(f"<w:sdt {nsdecls('w')}><w:sdtContent>{run}</w:sdtContent></w:sdt>")
+            )
+        else:
+            anchor.addnext(
+                parse_xml(
+                    f'<w:p {nsdecls("w")} xmlns:v="urn:schemas-microsoft-com:vml"><w:r><w:pict>'
+                    f'<v:shape id="b1" style="width:200pt;height:40pt"><v:textbox><w:txbxContent>'
+                    f"{run}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"
+                )
+            )
+        path = tmp_path / f"{amount}.docx"
+        doc.save(str(path))
+        return Material(path)
+
+    policy = tmp_path / "policy.json"
+    policy.write_text('{"editable_headings":["공개"]}', "utf-8")
+    history = History(tmp_path, "skipped", 1)
+
+    result = review(Request(edited("900억원"), edited("100억원"), policy), history)
+
+    assert record(history)["text_changes"]
+    assert record(history)["scope"]["violations"] == [{"kind": "outside_section", "section": 2}]
+    assert result["status"] == "hold"
+    locked = tmp_path / "locked.json"
+    locked.write_text('{"locked":[{"heading":"보호","text":"숨은 조건 100억원"}]}', "utf-8")
+    kept = History(tmp_path, "kept", 1)
+    assert review(Request(edited("100억원"), edited("100억원"), locked), kept)["status"] != "hold"

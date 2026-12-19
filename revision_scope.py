@@ -59,6 +59,12 @@ def body(document: DocxDocument) -> Body:
             if text:
                 sections[-1].paragraphs.append(text)
                 sections[-1].blocks.append("p:" + text)
+        # Every shown paragraph under the block, so that text the readers above skip
+        # (a nested table, a text box, a block content control) is still protected.
+        inner = [visible[p] for p in node.iter(qn("w:p")) if p is not node and visible.get(p)]
+        if inner:
+            sections[-1].blocks.append("inner:" + "\n".join(inner))
+            sections[-1].paragraphs.extend(inner)
         for mark in node.iter(qn("w:bookmarkStart")):
             if mark.get(qn("w:name"), "").startswith("_ibrep_CHART_"):
                 chart += 1
