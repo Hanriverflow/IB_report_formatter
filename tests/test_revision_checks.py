@@ -531,6 +531,27 @@ def test_utf_16_is_not_guessed_where_an_encoding_detector_is_installed(
     ]
 
 
+def test_utf_16_of_latin_text_without_a_byte_order_mark_is_not_read_as_a_korean_code_page(
+    tmp_path: Path,
+) -> None:
+    # Every second byte is NUL, which EUC-KR decodes without complaint.
+    (tmp_path / "locked.txt").write_bytes("Early repayment carries no fee.\n".encode("utf-16-le"))
+    (tmp_path / "checks.json").write_bytes('{"required": ["Security"]}'.encode("utf-16-le"))
+    result = run(
+        tmp_path,
+        "doc",
+        FIRST,
+        locked_text=str(tmp_path / "locked.txt"),
+        document_checks=str(tmp_path / "checks.json"),
+    )
+    assert result["ok"] is True
+    assert result["locked_text"]["status"] == result["required_items"]["status"] == "failed"
+    assert [(error["check"], error["code"]) for error in result["content_check_errors"]] == [
+        ("locked_text", "UnicodeDecodeError"),
+        ("document_checks", "UnicodeDecodeError"),
+    ]
+
+
 def test_an_unsafe_earlier_package_is_not_opened(tmp_path: Path) -> None:
     earlier = run(tmp_path, "v1", FIRST)
     unsafe = tmp_path / "unsafe.docx"

@@ -14,7 +14,7 @@ All notable changes to this project are documented in this file.
 ### 2026-12-20 — Content check quality (P6–P10)
 
 - Fixed: `identifier_shapes` reads a registration number whose halves are joined by a full-width hyphen (`－`) or a no-break space, and the other lists mask it.
-- Fixed: the runner reads `--locked-text` and `--document-checks` files saved as EUC-KR or CP949 (Notepad's ANSI), in the draft's order after UTF-8. UTF-16 still fails its own check, with or without `charset-normalizer` installed.
+- Fixed: the runner reads `--locked-text` and `--document-checks` files saved as EUC-KR or CP949 (Notepad's ANSI), in the draft's order after UTF-8. UTF-16 still fails its own check, with or without `charset-normalizer` installed; a file that holds a NUL byte is refused, so UTF-16 of Latin text without a byte order mark is not read as a Korean code page.
 - Changed: `prose_style`'s `mixed_endings` judges each table column on its own and names the columns that mix in `columns`. A table with a label column beside a sentence column is no longer listed; a cell merged across columns is not counted.
 - Added: `prose_style`'s `double_passive` reads five more stems (`열려진`, `닫혀진`, `모여진`, `바뀌어진`, `놓여진`); the plain passive (`열려 있다`) is not listed.
 - Fixed: a `locked_text` finding's `locked_part` and `shown_part` no longer hold the digits of a registration number when the locked and shown wording differ inside one. The authoring skills and the READMEs now name the two fields, which say where a missing paragraph differs from the nearest one.

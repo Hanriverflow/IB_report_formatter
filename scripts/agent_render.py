@@ -390,12 +390,18 @@ def _check_file_text(path: Path) -> str:
         The decoded text.
 
     Raises:
-        UnicodeDecodeError: The file is in none of the three encodings.
+        UnicodeDecodeError: The file is in none of the three encodings, or holds
+            a NUL byte.
     """
     from input_safety import read_input_file
     from md_parser import _decode_bytes
 
-    return _decode_bytes(read_input_file(path), label=str(path), detect=False)
+    raw = read_input_file(path)
+    if b"\x00" in raw:
+        # UTF-16 of Latin text has no byte EUC-KR refuses; no text file holds a NUL.
+        at = raw.index(b"\x00")
+        raise UnicodeDecodeError("multiple", raw, at, at + 1, f"Failed to decode {path}")
+    return _decode_bytes(raw, label=str(path), detect=False)
 
 
 def _run_revision_checks(
