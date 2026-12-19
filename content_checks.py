@@ -59,9 +59,12 @@ Changelog (identifier shapes, hangeul-gosu review H11, owner decision HD7):
       corporate registration number is not listed.
     - `mask_identifiers` masks those numbers wherever another list of the
       runner's result quotes the document (2026-12-10).
+    - A finding's context is cut from the paragraph with those numbers
+      already masked, so a cut inside a number shows no digit (2026-12-20).
 """
 
 import bisect
+import functools
 import itertools
 import re
 import unicodedata
@@ -335,6 +338,17 @@ def _run_properties(run: Any) -> tuple[bool, str | None]:
 
 
 def _context(text: str, start: int, end: int) -> str:
+    """A finding's context: its window, cut from the paragraph with its numbers masked.
+
+    The edge of a window can fall inside a registration number, and the piece
+    left has no shape that `mask_identifiers` could recognise afterwards. The
+    digits are therefore masked before the cut, each in its place
+    (`_listed_masked`), so that no cut can show one.
+    """
+    return _window(_listed_masked(text), start, end)
+
+
+def _window(text: str, start: int, end: int) -> str:
     """Up to 30 characters on each side of `text[start:end]`, with `…` where cut."""
     before = text[max(0, start - _CONTEXT_CHARS) : start]
     after = text[end : end + _CONTEXT_CHARS]
@@ -407,9 +421,9 @@ def unresolved_markers(doc: DocxDocument) -> list[Finding]:
         ),
         key=lambda item: (item[0], item[1]),
     )
-    # Header and footer markers listed so far, by part, marker and context: a
-    # set, so that a header of many markers is read in linear time.
-    repeated: set[tuple[str, str | None, str | None]] = set()
+    # Header and footer markers listed so far, by part, marker and context as
+    # shown: a set, so that a header of many markers is read in linear time.
+    repeated: set[tuple[str, str, str]] = set()
     for _, _, part in parts:
         root = getattr(part, "element", None)
         if root is None:
@@ -417,18 +431,19 @@ def unresolved_markers(doc: DocxDocument) -> list[Finding]:
             if root is None:
                 continue
         label = _MARKER_PARTS[part.content_type]
+        once = repeated if label in ("header", "footer") else None
         for _, text, code in _visible_paragraphs(root, code_font):
-            for marker in _markers_in(text, code, label, None):
-                if label in ("header", "footer"):
-                    key = (label, marker["marker"], marker["context"])
-                    if key in repeated:
-                        continue
-                    repeated.add(key)
-                found.append(marker)
+            found.extend(_markers_in(text, code, label, None, once))
     return found
 
 
-def _markers_in(text: str, code: list[bool], part: str, heading: str | None) -> list[Finding]:
+def _markers_in(
+    text: str,
+    code: list[bool],
+    part: str,
+    heading: str | None,
+    repeated: set[tuple[str, str, str]] | None = None,
+) -> list[Finding]:
     """The unresolved markers of one paragraph's visible text.
 
     Args:
@@ -436,6 +451,9 @@ def _markers_in(text: str, code: list[bool], part: str, heading: str | None) -> 
         code: One code flag per character of `text`.
         part: Where the paragraph stands (`body`, `footnotes`, `header`, ...).
         heading: The last heading before it in the main body, if any.
+        repeated: The markers listed so far that are listed once (those of
+            headers and footers), to which this paragraph's are added; None
+            where every marker is listed.
 
     Returns:
         One entry per marker whose first and last characters are not code.
@@ -447,6 +465,12 @@ def _markers_in(text: str, code: list[bool], part: str, heading: str | None) -> 
         start, end = match.span()
         if _touches_code(code, start, end):
             continue
+        if repeated is not None:
+            # Compared as shown: two numbers that differ are masked alike.
+            key = (part, text[start:end], _window(text, start, end))
+            if key in repeated:
+                continue
+            repeated.add(key)
         markers.append(
             {
                 "marker": text[start:end],
@@ -2525,6 +2549,30 @@ def mask_identifiers(value: Any) -> Any:
     if isinstance(value, list):
         return [mask_identifiers(item) for item in value]
     return value
+
+
+# A paragraph is quoted once for each of its findings, one after the other.
+@functools.lru_cache(maxsize=1)
+def _listed_masked(text: str) -> str:
+    """A text with the numbers `identifier_shapes` lists masked, each character in its place.
+
+    A number is read as that check reads it: through note marks and pictures
+    (U+FFFC) and the characters Word shows as nothing, which stay where they
+    stand. Every digit past a number's first two becomes `*`, so that a piece
+    cut from the result holds none of them.
+    """
+    if _OBJECT not in text and _ZERO_WIDTH.isdisjoint(text):
+        return _REGISTRATION_RE.sub(_masked_if_listed, text)
+    kept = [
+        index
+        for index, character in enumerate(text)
+        if character != _OBJECT and character not in _ZERO_WIDTH
+    ]
+    masked = _REGISTRATION_RE.sub(_masked_if_listed, "".join(text[index] for index in kept))
+    characters = list(text)
+    for index, character in zip(kept, masked, strict=True):
+        characters[index] = character
+    return "".join(characters)
 
 
 def _masked_if_listed(number: re.Match[str]) -> str:

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from content_checks import identifier_shapes
+from content_checks import identifier_shapes, unresolved_markers
 from scripts.agent_render import render_document
 from scripts.sample_corpus import PROJECT_ROOT, render_corpus
 
@@ -450,3 +450,149 @@ def test_a_long_document_is_read_in_linear_time() -> None:
     found = identifier_shapes(document)
     assert time.perf_counter() - started < 60
     assert len(found) == 20_000
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# A QUOTE CUT INSIDE A NUMBER (2026-12-20)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+LETTER = (
+    "---\nprofile: office-letter\ntitle: 가상 요청\ndocument_no: 가상-1\n"
+    "sender:\n  organization: 주식회사 가상\n  signatory: 주식회사 가상 대표\n"
+    "recipients:\n  - 가상 부서장\n---\n\n# 가상 요청\n\n"
+)
+FILLER = "가상의주소와가상의직함을쓰는글이며여기에는아무뜻도없는말을길게늘어놓았을뿐이라고적어둔다"
+SYLLABLES = "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보"
+# One paragraph per distance: a context reaches 30 characters, a number is 14 long.
+GAPS = range(34)
+# Paths and hashes name files; they hold no text of the document.
+NOT_TEXT = {"path", "directory", "sha256"}
+JOINERS = dict.fromkeys(map(ord, " \u00a0-‐‑–−－\u200b\ufffc"))
+
+
+def distinct(seventh: str = "1") -> str:
+    """A listed number whose digits stand nowhere else in a result."""
+    for serial in range(94582, 100_000):
+        number = resident("870623", f"{seventh}{serial}")
+        if not is_corporate(number):
+            return number
+    raise AssertionError("no such number")
+
+
+def no_digits_of(value: object, number: str, where: str = "result") -> None:
+    """No string of a result holds four digits in a row of a number past the two a mask keeps."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key not in NOT_TEXT:
+                no_digits_of(item, number, f"{where}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            no_digits_of(item, number, f"{where}[{index}]")
+    elif isinstance(value, str):
+        hidden = "".join(character for character in number if character.isdigit())[2:]
+        joined = value.translate(JOINERS)
+        for start in range(len(hidden) - 3):
+            assert hidden[start : start + 4] not in joined, where
+
+
+def beside(name: str, number: str, sides: tuple[str, ...]) -> tuple[str, dict[str, str]]:
+    """A document whose findings of one list stand at every distance from a number."""
+    findings = {
+        "unresolved_markers": lambda gap: "[확인 필요: 출처]",
+        "office_notation": lambda gap: "오후 3시에",
+        "abbreviation_reuse": lambda gap: "가나다물산 주식회사는",
+        "term_variants": lambda gap: SYLLABLES[gap] + "은행",
+        "prose_style": lambda gap: "본 건에 있어서는",
+        "identifier_shapes": lambda gap: distinct("2"),
+    }
+    paragraphs = []
+    if name == "abbreviation_reuse":
+        paragraphs.append("가나다물산 주식회사(이하 “회사”)는 가상의 회사이다.")
+    for gap in GAPS:
+        finding = findings[name](gap)
+        if "left" in sides:
+            paragraphs.append(f"앞글 {number} {FILLER[:gap]} {finding} 뒷글이다.")
+        if "right" in sides:
+            paragraphs.append(f"앞글이다 {finding} {FILLER[:gap]} {number} 뒷글이다.")
+    options = {}
+    if name == "term_variants":
+        paragraphs.extend(f"{syllable}기관도 있다." for syllable in SYLLABLES)
+        groups = {syllable: [syllable + "은행", syllable + "기관"] for syllable in SYLLABLES}
+        options["document_checks"] = json.dumps({"term_groups": groups}, ensure_ascii=False)
+    if "[^1]" in number:
+        paragraphs.append("[^1]: 가상의 각주이다.")
+    return "\n\n".join(paragraphs) + "\n", options
+
+
+def entries(result: dict, name: str) -> list:
+    return result[name]["findings"] if name == "term_variants" else result[name]
+
+
+QUOTING = [
+    "unresolved_markers",
+    "office_notation",
+    "abbreviation_reuse",
+    "term_variants",
+    "prose_style",
+    "identifier_shapes",
+]
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("name", QUOTING)
+def test_a_context_cut_inside_a_number_does_not_show_its_digits(
+    tmp_path: Path, name: str, side: str
+) -> None:
+    # A piece of a number has no shape to recognise once it is cut.
+    number = distinct()
+    body, options = beside(name, number, (side,))
+    result = quoted(tmp_path, body, front=LETTER if name == "office_notation" else FRONT, **options)
+    listed = len(GAPS) * (2 if name == "identifier_shapes" else 1)
+    assert len(result["identifier_shapes"]) == listed
+    assert len(entries(result, name)) == listed
+    no_digits_of(result, number)
+    no_digits_of(result, distinct("2"))
+
+
+@pytest.mark.parametrize("inside", ["\u200b", "[^1]"], ids=["zero-width space", "note mark"])
+@pytest.mark.parametrize("name", QUOTING)
+def test_a_number_read_through_what_word_does_not_show_is_masked_in_a_context(
+    tmp_path: Path, name: str, inside: str
+) -> None:
+    # `identifier_shapes` reads a number through a note mark or a zero-width
+    # character, so a context is masked through them as well, whole or cut.
+    number = distinct()
+    body, options = beside(name, number[:7] + inside + number[7:], ("left", "right"))
+    result = quoted(tmp_path, body, front=LETTER if name == "office_notation" else FRONT, **options)
+    assert len(result["identifier_shapes"]) == 2 * len(GAPS) * (
+        2 if name == "identifier_shapes" else 1
+    )
+    no_digits_of(result, number)
+
+
+def test_header_markers_that_differ_only_in_a_number_are_both_listed() -> None:
+    # Markers of two headers are one when their contexts read the same: the
+    # contexts as shown are compared, not the masked ones.
+    one, two = distinct("1"), distinct("2")
+    document = Document()
+    document.sections[0].header.paragraphs[0].text = f"번호 {one} [확인 필요: 출처]"
+    document.add_section()
+    document.sections[1].header.is_linked_to_previous = False
+    document.sections[1].header.paragraphs[0].text = f"번호 {two} [확인 필요: 출처]"
+    document.add_section()
+    document.sections[2].header.is_linked_to_previous = False
+    document.sections[2].header.paragraphs[0].text = f"번호 {one} [확인 필요: 출처]"
+    found = unresolved_markers(document)
+    assert [marker["context"] for marker in found] == ["번호 87****-******* [확인 필요: 출처]"] * 2
+
+
+def test_many_markers_beside_numbers_in_one_paragraph_are_quoted_in_linear_time() -> None:
+    number = distinct()
+    document = Document()
+    hidden = number[:7] + "\u200b" + number[7:]
+    document.add_paragraph(f"{number} [확인 필요: 출처] {hidden} " * 20_000)
+    started = time.perf_counter()
+    found = unresolved_markers(document)
+    assert time.perf_counter() - started < 10
+    assert len(found) == 20_000
+    no_digits_of(found, number)
