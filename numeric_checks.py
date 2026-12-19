@@ -171,11 +171,13 @@ def read_cell_number(text: str) -> tuple[Decimal, Decimal] | None:
     return quantity.value, quantity.step
 
 
-def format_quantity(quantity: Quantity) -> str:
+def format_quantity(quantity: Quantity, *, exact: bool = False) -> str:
     """Display a quantity for a diagnostic message (money in 원 with separators)."""
     with localcontext(_CONTEXT):
         value = quantity.value
-        if value == value.to_integral():
+        if exact:
+            value = value.normalize()
+        elif value == value.to_integral():
             value = value.quantize(Decimal(1))
         else:
             value = value.quantize(Decimal("0.000001")).normalize()
@@ -647,6 +649,7 @@ def _plain(value: Decimal) -> str:
 _UNADDED_ROLES = frozenset({"text", "code", "date", "percent", "bps", "multiple"})
 # A ratio is not added, whatever its column (`8.3%`, `25bp`).
 _RATIO_DIMENSIONS = frozenset({"percent", "bp"})
+_CURRENCY_PREFIX = re.compile(r"^([(\-−△▲]?)\s*(KRW|₩|USD|US\$|\$)\s*", re.IGNORECASE)
 
 
 def check_total_rows(
@@ -654,6 +657,8 @@ def check_total_rows(
     total_rows: Sequence[int],
     subtotal_rows: Sequence[int] = (),
     roles: Sequence[str] = (),
+    *,
+    total_tolerance: str | Decimal | None = None,
 ) -> tuple[list[dict[str, Any]], int]:
     """Compare each listed totals row with the sum of the rows above it.
 
@@ -667,9 +672,8 @@ def check_total_rows(
     digits and a merged cell state nothing. A column whose spec role is a
     label, a date or a ratio (`text`, `code`, `date`, `percent`, `bps`,
     `multiple`) and a cell written as a ratio (`8.3%`, `25bp`) are not added.
-    The sum may differ from the stated total by one display step for each
-    number added (the coarsest step among them and the total), since every
-    number shown is rounded.
+    A declared money column defaults to rounded. Other columns retain the
+    legacy allowance of the coarsest display step for every number added.
 
     Args:
         rows: Visible text of each body row's cells, in table order; None for
@@ -677,6 +681,9 @@ def check_total_rows(
         total_rows: One-based body rows listed as totals rows.
         subtotal_rows: One-based body rows listed as subtotal rows.
         roles: The spec's column roles, when it gives them.
+        total_tolerance: `legacy`, `exact` (zero), `rounded` (half the sum of all steps,
+            including the total), `truncated` (toward zero, exclusive bounds)
+            or an absolute Decimal in base units (원, USD or written numbers).
 
     Returns:
         The findings and the number of total cells compared. A finding has
@@ -687,7 +694,9 @@ def check_total_rows(
         `reason`; `not_a_sum` gives the `reason` the row cannot be a sum.
     """
     with localcontext(_CONTEXT):
-        return _check_total_rows(rows, sorted(set(total_rows)), set(subtotal_rows), roles)
+        return _check_total_rows(
+            rows, sorted(set(total_rows)), set(subtotal_rows), roles, total_tolerance
+        )
 
 
 def _check_total_rows(
@@ -695,6 +704,7 @@ def _check_total_rows(
     total_rows: Sequence[int],
     subtotal_rows: set[int],
     roles: Sequence[str],
+    total_tolerance: str | Decimal | None,
 ) -> tuple[list[dict[str, Any]], int]:
     findings: list[dict[str, Any]] = []
     checked = 0
@@ -705,17 +715,29 @@ def _check_total_rows(
         body = range(start, total)  # the rows after the totals row before it
         start = total + 1
         stated: list[tuple[int, Quantity]] = []
+        before = len(findings)
         for column, text in enumerate(rows[total - 1]):
-            if column < len(roles) and roles[column] in _UNADDED_ROLES:
+            role = roles[column] if column < len(roles) else ""
+            if role in _UNADDED_ROLES:
                 continue
             try:
                 quantity = _stated_amount(text)
             except ValueError:
+                if role in ("money", "number"):
+                    findings.append(_unreadable(total, column, total, text, "not one number"))
                 continue  # a label with digits (`합계 (3건)`), not an amount
-            if quantity is not None and quantity.dimension not in _RATIO_DIMENSIONS:
+            if quantity is None:
+                continue
+            if quantity.dimension in _RATIO_DIMENSIONS:
+                if role in ("money", "number"):
+                    findings.append(
+                        _unreadable(total, column, total, text, "ratio in amount column")
+                    )
+            else:
                 stated.append((column, quantity))
         if not stated:
-            findings.append(_not_a_sum(total, "the row states no amount"))
+            if len(findings) == before:
+                findings.append(_not_a_sum(total, "the row states no amount"))
             continue
         if not body:
             findings.append(
@@ -725,12 +747,22 @@ def _check_total_rows(
         listed = len(findings)
         compared = 0
         for column, quantity in stated:
+            role = roles[column] if column < len(roles) else ""
+            policy = total_tolerance
+            if policy is None and role == "money":
+                policy = "rounded"
             finding, was_compared = _compare_total(
-                rows, body, subtotal_rows, total, column, quantity
+                rows, body, subtotal_rows, total, column, quantity, policy
             )
             compared += was_compared
             if finding is not None:
                 findings.append(finding)
+            elif not was_compared and role in ("money", "number"):
+                findings.append(
+                    _unreadable(
+                        total, column, total, rows[total - 1][column], "no amounts above total"
+                    )
+                )
         checked += compared
         if not compared and len(findings) == listed:
             findings.append(_not_a_sum(total, "no row above it states an amount in its columns"))
@@ -744,18 +776,28 @@ def _compare_total(
     total: int,
     column: int,
     stated: Quantity,
+    policy: str | Decimal | None,
 ) -> tuple[dict[str, Any] | None, bool]:
     """Compare one total cell with the sum of its column.
 
     Returns:
         A finding (or None) and whether the cell was compared with a sum.
     """
+
+    def show(amount: Decimal) -> str:
+        shown = format_quantity(Quantity(amount, stated.dimension), exact=True)
+        return "USD " + shown if stated.dimension == "usd" else shown
+
     details = [row for row in body if row not in subtotal_rows]
     subtotals = [row for row in body if row in subtotal_rows]
     for candidates, from_subtotals in ((details, False), (subtotals, True)):
         added: list[int] = []
         value = Decimal(0)
         step = stated.step
+        steps = stated.step
+        # For truncation the total's error enters with the opposite sign.
+        upward = stated.step if stated.value <= 0 else Decimal(0)
+        downward = stated.step if stated.value >= 0 else Decimal(0)
         for row in candidates:
             cells = rows[row - 1]
             text = cells[column] if column < len(cells) else None
@@ -769,21 +811,43 @@ def _compare_total(
                 return _unreadable(total, column, row, text, "not in the unit of the total"), False
             value += quantity.value
             step = max(step, quantity.step)
+            if policy == "rounded":
+                steps += quantity.step
+            elif policy == "truncated":
+                if quantity.value >= 0:
+                    upward += quantity.step
+                if quantity.value <= 0:
+                    downward += quantity.step
             added.append(row)
         if not added:
             continue  # no amount in these rows: try the subtotal rows
-        tolerance = step * len(added)
-        if abs(value - stated.value) <= tolerance:
+        difference = stated.value - value
+        if policy is None or policy == "legacy":
+            tolerance = step * len(added)
+        elif policy == "exact":
+            tolerance = Decimal(0)
+        elif policy == "rounded":
+            tolerance = steps / 2
+        elif policy == "truncated":
+            tolerance = upward if difference > 0 else downward
+        elif isinstance(policy, Decimal) and policy.is_finite() and policy >= 0:
+            tolerance = policy
+        else:
+            raise ValueError("Invalid total_tolerance")
+        if (
+            not difference
+            or abs(difference) < tolerance
+            or (policy != "truncated" and abs(difference) == tolerance)
+        ):
             return None, True
-        dimension = stated.dimension
         return {
             "kind": "mismatch",
             "row": total,
             "column": column + 1,
-            "stated": format_quantity(stated),
-            "sum": format_quantity(Quantity(value, dimension)),
-            "difference": format_quantity(Quantity(stated.value - value, dimension)),
-            "tolerance": format_quantity(Quantity(tolerance, dimension)),
+            "stated": show(stated.value),
+            "sum": show(value),
+            "difference": show(difference),
+            "tolerance": show(tolerance),
             "rows": added,
             "subtotals": from_subtotals,
         }, True
@@ -799,6 +863,16 @@ def _stated_amount(text: str | None) -> Quantity | None:
     cleaned = (text or "").strip()
     if not cleaned or set(cleaned) <= _DASHES or not any(char.isdigit() for char in cleaned):
         return None
+    # Prefixes apply only to declared totals checks. $ means USD. Bare
+    # numbers remain plain; neither headers nor neighbouring cells imply FX.
+    prefix = _CURRENCY_PREFIX.match(cleaned)
+    if prefix:
+        sign, currency = prefix.groups()
+        dimension = "money" if currency.upper() in ("KRW", "₩") else "usd"
+        amount = read_quantity(sign + cleaned[prefix.end() :])
+        if amount.dimension not in ("plain", dimension):
+            raise ValueError("incompatible currency and unit")
+        return Quantity(amount.value, dimension, amount.step)
     return read_quantity(cleaned)
 
 

@@ -667,6 +667,7 @@ def apply_table_specs(model: DocumentModel) -> None:
             "schedule",
             "id",
             "total_rows",
+            "total_tolerance",
             "subtotal_rows",
             "negative",
         }
@@ -693,6 +694,10 @@ def apply_table_specs(model: DocumentModel) -> None:
         shared = sorted(set(table.total_rows) & set(table.subtotal_rows))
         if shared:
             raise ValueError(f"Table body row {shared[0]} is in both total_rows and subtotal_rows")
+        if "total_tolerance" in spec:
+            if not table.total_rows:
+                raise ValueError("Table total_tolerance requires nonempty total_rows")
+            _total_tolerance(spec)
         if "negative" in spec:
             # Display only: the amount is unchanged and red is dropped (owner decision D4).
             if not isinstance(spec["negative"], str) or spec["negative"] not in NEGATIVE_STYLES:
@@ -1031,6 +1036,22 @@ _HEADING_TYPES = frozenset(
 )
 
 
+def _total_tolerance(spec: Mapping[str, Any]) -> str | Decimal | None:
+    """Read the optional policy without changing the table model or YAML values."""
+    if "total_tolerance" not in spec:
+        return None
+    raw = spec["total_tolerance"]
+    if isinstance(raw, str) and raw in ("exact", "rounded", "truncated", "legacy"):
+        return raw
+    if type(raw) in (int, float):
+        value = Decimal(str(raw))
+        if value.is_finite() and value >= 0:
+            return value
+    raise ValueError(
+        "Table total_tolerance must be exact, rounded, truncated, legacy or a finite nonnegative number"
+    )
+
+
 def table_totals(model: DocumentModel) -> tuple[list[dict[str, Any]], int]:
     """Check every totals row a table spec lists and say where each finding is.
 
@@ -1053,6 +1074,7 @@ def table_totals(model: DocumentModel) -> tuple[list[dict[str, Any]], int]:
     checked = 0
     heading: str | None = None
     index = 0
+    specs = model.metadata.extra.get("tables", [])
     for element in model.elements:
         if element.element_type in _HEADING_TYPES:
             heading = getattr(element.content, "text", None) or heading
@@ -1064,8 +1086,13 @@ def table_totals(model: DocumentModel) -> tuple[list[dict[str, Any]], int]:
             continue
         body = table.rows[table.header_rows :]
         rows = [[_total_cell_text(cell) for cell in row.cells] for row in body]
+        spec = specs[index - 1] if index <= len(specs) else {}
         found, count = check_total_rows(
-            rows, table.total_rows, table.subtotal_rows, table.column_types
+            rows,
+            table.total_rows,
+            table.subtotal_rows,
+            table.column_types,
+            total_tolerance=_total_tolerance(spec),
         )
         checked += count
         for finding in found:
