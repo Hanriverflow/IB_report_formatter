@@ -10,7 +10,9 @@ here is parsed and rendered by the real runner.
 
 import io
 import json
+import sys
 import time
+import types
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -452,7 +454,7 @@ def test_the_lists_never_change_ok_or_the_document(tmp_path: Path) -> None:
         ("previous_docx", "text_changes", None),  # no such file
         ("previous_docx", "text_changes", b"not a package"),
         ("locked_text", "locked_text", None),
-        ("locked_text", "locked_text", "확정 문구".encode("cp949")),  # not UTF-8
+        ("locked_text", "locked_text", "확정 문구".encode("utf-16")),
     ],
 )
 def test_a_file_that_cannot_be_read_fails_the_check_only(
@@ -466,6 +468,67 @@ def test_a_file_that_cannot_be_read_fails_the_check_only(
     assert result[check]["status"] == "failed"
     assert result[check].get("changes", result[check].get("findings")) == []
     assert [error["check"] for error in result["content_check_errors"]] == [check]
+
+
+@pytest.mark.parametrize(
+    ("encoding", "name"),
+    [("euc-kr", "가나다물산"), ("cp949", "똠방각하")],  # 똠 is in CP949 and not in EUC-KR
+)
+def test_locked_text_saved_in_a_korean_code_page_is_read(
+    tmp_path: Path, encoding: str, name: str
+) -> None:
+    body = (
+        f"# 1. 개요\n\n{name} 주식회사는 가상의 상호이다.\n\n"
+        "본 건에 있어서는 가상의 조건만 적는다.\n"
+    )
+    wording = (
+        f"{name} 주식회사는 가상의 상호이다.\r\n"
+        "본 건에 있어서는 가상의 조건만 적는다.\r\n"
+        f"{name} 주식회사는 실제 상호이다.\r\n"
+    )
+    (tmp_path / "locked.txt").write_bytes(wording.encode(encoding))
+    result = run(tmp_path, "doc", body, locked_text=str(tmp_path / "locked.txt"))
+    assert result["ok"] is True and result["content_check_errors"] == []
+    entry = result["locked_text"]
+    assert (entry["status"], entry["checked"]) == ("checked", 3)
+    assert [
+        (finding["kind"], finding["line"], finding["text"]) for finding in entry["findings"]
+    ] == [("missing", 3, f"{name} 주식회사는 실제 상호이다.")]
+    # Locked wording is still not read for prose points (`에 있어서`).
+    assert result["prose_style"] == []
+
+
+def test_utf_16_is_not_guessed_where_an_encoding_detector_is_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The plugin runtime installs charset-normalizer, which reads UTF-16.
+    class Guess:
+        encoding = "utf_16"
+
+        def __init__(self, raw: bytes) -> None:
+            self.text = raw.decode("utf-16")
+
+        def __str__(self) -> str:
+            return self.text
+
+    detector = types.ModuleType("charset_normalizer")
+    detector.from_bytes = lambda raw: types.SimpleNamespace(best=lambda: Guess(raw))
+    monkeypatch.setitem(sys.modules, "charset_normalizer", detector)
+    (tmp_path / "locked.txt").write_bytes("조기 상환 수수료는 없다.\n".encode("utf-16"))
+    (tmp_path / "checks.json").write_bytes('{"required": ["담보"]}'.encode("utf-16"))
+    result = run(
+        tmp_path,
+        "doc",
+        FIRST,
+        locked_text=str(tmp_path / "locked.txt"),
+        document_checks=str(tmp_path / "checks.json"),
+    )
+    assert result["ok"] is True and result["status"] == "ready_for_review"
+    assert result["locked_text"]["status"] == result["required_items"]["status"] == "failed"
+    assert [(error["check"], error["code"]) for error in result["content_check_errors"]] == [
+        ("locked_text", "UnicodeDecodeError"),
+        ("document_checks", "UnicodeDecodeError"),
+    ]
 
 
 def test_an_unsafe_earlier_package_is_not_opened(tmp_path: Path) -> None:

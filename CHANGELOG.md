@@ -14,6 +14,7 @@ All notable changes to this project are documented in this file.
 ### 2026-12-20 — Content check quality (P6–P10)
 
 - Fixed: `identifier_shapes` reads a registration number whose halves are joined by a full-width hyphen (`－`) or a no-break space, and the other lists mask it.
+- Fixed: the runner reads `--locked-text` and `--document-checks` files saved as EUC-KR or CP949 (Notepad's ANSI), in the draft's order after UTF-8. UTF-16 still fails its own check, with or without `charset-normalizer` installed.
 
 ### 2026-12-20 — Whole-project review
 

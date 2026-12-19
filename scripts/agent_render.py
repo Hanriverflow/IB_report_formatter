@@ -31,7 +31,7 @@ Changelog (totals rows, hangeul-gosu review HD2):
 Changelog (changes between renders and locked wording, hangeul-gosu review H6):
     - `--previous-docx` fills `text_changes`: where the shown text of the new
       document differs from an earlier DOCX. `--locked-text` fills
-      `locked_text`: the paragraphs of a UTF-8 text file the new document
+      `locked_text`: the paragraphs of a text file the new document
       does not show, whitespace aside. Each entry has a `status`
       (`not_requested`, `compared` or `checked`, `failed`); neither changes
       `ok` or the document.
@@ -42,6 +42,12 @@ Changelog (declared term groups and required items, hangeul-gosu review H12, H13
       more forms) and its `required` fill `required_items` (expressions the
       document does not show). Only what the file declares is read; neither
       changes `ok` or the document.
+
+Changelog (option files in a Korean code page, plan item P10):
+    - The `--locked-text` and `--document-checks` files are read as the draft
+      is: UTF-8 with or without a byte order mark, then EUC-KR and CP949.
+      The optional encoding detector is not asked, so a UTF-16 file fails its
+      check in every environment.
 
 Changelog (prose points, hangeul-gosu review H5):
     - `prose_style` lists genre-neutral wording points (`prose_checks`): a
@@ -145,10 +151,10 @@ def render_document(
         expected_terms: Optional JSON object of exact string term values.
         previous_docx: Optional earlier DOCX; the result lists where the shown
             text of the new document differs from it (``text_changes``).
-        locked_text: Optional UTF-8 text of paragraphs that must be shown as
-            written, one a line; the result lists those the new document does
-            not show (``locked_text``).
-        document_checks: Optional JSON object declaring ``term_groups`` (a
+        locked_text: Optional text file (UTF-8, EUC-KR or CP949) of paragraphs
+            that must be shown as written, one a line; the result lists those
+            the new document does not show (``locked_text``).
+        document_checks: Optional JSON file (same encodings) declaring ``term_groups`` (a
             group's name to the expressions that are one thing) and
             ``required`` (expressions the document must show); the result
             lists the groups shown in several forms (``term_variants``) and
@@ -370,6 +376,28 @@ def _mask_quoted_identifiers(result: dict[str, Any]) -> None:
         )
 
 
+def _check_file_text(path: Path) -> str:
+    """The text of a locked-text or declared-checks file, decoded as the draft is.
+
+    UTF-8 with or without a byte order mark, then EUC-KR and CP949. The
+    optional detector a draft falls back on is not asked: it reads UTF-16
+    where it is installed, so the same file would pass or fail by environment.
+
+    Args:
+        path: The file an operator gave.
+
+    Returns:
+        The decoded text.
+
+    Raises:
+        UnicodeDecodeError: The file is in none of the three encodings.
+    """
+    from input_safety import read_input_file
+    from md_parser import _decode_bytes
+
+    return _decode_bytes(read_input_file(path), label=str(path), detect=False)
+
+
 def _run_revision_checks(
     document: Any, result: dict[str, Any], previous: Path | None, locked: Path | None
 ) -> None:
@@ -415,10 +443,8 @@ def _run_revision_checks(
         entry.update({"status": "failed", "path": str(locked)})
         try:
             entry["sha256"] = _sha256(locked)
-            from input_safety import read_input_file
-
             entry["findings"], entry["checked"] = content_checks.locked_text(
-                document, read_input_file(locked).decode("utf-8-sig")
+                document, _check_file_text(locked)
             )
             entry["status"] = "checked"
         except Exception as exc:  # an advisory list never decides `ok`
@@ -447,9 +473,7 @@ def _run_prose_style(
 
         excluded = list(house_texts)
         if locked is not None and result["locked_text"]["status"] == "checked":
-            from input_safety import read_input_file
-
-            excluded.append(read_input_file(locked).decode("utf-8-sig"))
+            excluded.append(_check_file_text(locked))
         result["prose_style"] = prose_style(document, excluded)
     except Exception as exc:  # an advisory list never decides `ok`
         result["content_check_errors"].append(
@@ -499,11 +523,7 @@ def _run_declared_checks(document: Any, result: dict[str, Any], checks: Path | N
         entry.update({"status": "failed", "path": str(checks)})
     try:
         digest = _sha256(checks)
-        from input_safety import read_input_file
-
-        declared = json.loads(
-            read_input_file(checks).decode("utf-8-sig"), object_pairs_hook=_unique_check_keys
-        )
+        declared = json.loads(_check_file_text(checks), object_pairs_hook=_unique_check_keys)
         if not isinstance(declared, dict):
             raise ValueError("Document checks must be a JSON object")
         unknown = sorted(set(declared) - set(_DECLARED_CHECKS))
