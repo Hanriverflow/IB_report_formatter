@@ -21,10 +21,12 @@ classifiers = [
     "Topic :: Text Processing :: Markup :: Markdown",
 ]
 
+# Floors are the lowest versions the built wheel rendered the samples with on
+# Python 3.12 (2026-12-20). python-docx 0.8.11 to 1.1.0 fail at import or on term sheets.
 dependencies = [
-    "python-docx>=0.8.11",
-    "pyyaml>=6.0",
-    "matplotlib>=3.5.0",
+    "python-docx>=1.1.2",
+    "pyyaml>=6.0.1",
+    "matplotlib>=3.8",
 ]
 
 [project.optional-dependencies]
