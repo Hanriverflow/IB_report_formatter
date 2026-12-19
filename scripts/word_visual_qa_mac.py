@@ -1,9 +1,12 @@
 """Export generated DOCX files to PDF with Microsoft Word on macOS.
 
 The macOS counterpart of ``word_visual_qa.ps1``. Word opens each document as a
-recipient would (fields are not updated), reports its page count and saves a
-PDF. The manifest records hashes, the Word version and ``visualReview:
-pending``: a person or an agent still has to look at every page.
+recipient would and saves a PDF. The script updates no field itself, but Word
+for Mac refreshes the table of contents when it exports, so the manifest
+records two page counts: ``pageCount`` is the PDF's, ``pageCountInWord`` is
+what Word reported before the export. It also records hashes, the Word version
+and ``visualReview: pending``: a person or an agent still has to look at every
+page. Documents exported before a failure keep their manifest entries.
 
 Usage:
     uv run python scripts/word_visual_qa_mac.py INPUT_DIR OUTPUT_DIR [--expected-pages N]
@@ -50,6 +53,26 @@ on run argv
 end run
 """
 
+_CLOSE = """
+on run argv
+    tell application "Microsoft Word"
+        if (name of every document) contains (item 1 of argv) then
+            close document (item 1 of argv) saving no
+        end if
+    end tell
+end run
+"""
+
+_PDF_PAGES = """
+use framework "Quartz"
+on run argv
+    set theURL to current application's NSURL's fileURLWithPath:(item 1 of argv)
+    set thePDF to current application's PDFDocument's alloc()'s initWithURL:theURL
+    if thePDF is missing value then error "not a PDF"
+    return (thePDF's pageCount()) as integer
+end run
+"""
+
 
 class WordError(RuntimeError):
     """Word did not do what the script asked."""
@@ -86,7 +109,14 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest().upper()
 
 
-def export_pdf(source: Path, target: Path, workspace: Path) -> int:
+def _count(answer: str, what: str) -> int:
+    try:
+        return int(answer)
+    except ValueError as exc:
+        raise WordError(f"No page count for {what}: {answer!r}") from exc
+
+
+def export_pdf(source: Path, target: Path, workspace: Path) -> tuple[int, int]:
     """Have Word open a copy of ``source`` and save it as ``target``.
 
     Args:
@@ -95,22 +125,30 @@ def export_pdf(source: Path, target: Path, workspace: Path) -> int:
         workspace: A folder inside Word's container for the copies.
 
     Returns:
-        The page count Word reports.
+        The page count Word reported before the export, and the PDF's.
     """
     copy = workspace / f"{uuid.uuid4().hex}.docx"
     exported = copy.with_suffix(".pdf")
     shutil.copyfile(source, copy)
-    _osascript(_OPEN, str(copy))
-    deadline = time.monotonic() + OPEN_TIMEOUT
-    while copy.name not in _open_documents():
-        if time.monotonic() > deadline:
-            raise WordError(f"Word did not open {source.name}; it may be showing a dialog.")
-        time.sleep(1)
-    pages = int(_osascript(_EXPORT, copy.name, str(exported)))
+    try:
+        _osascript(_OPEN, str(copy))
+        deadline = time.monotonic() + OPEN_TIMEOUT
+        while copy.name not in _open_documents():
+            if time.monotonic() > deadline:
+                raise WordError(f"Word did not open {source.name}; it may be showing a dialog.")
+            time.sleep(1)
+        in_word = _count(_osascript(_EXPORT, copy.name, str(exported)), source.name)
+    except WordError:
+        # The workspace is removed afterwards; Word must not keep a copy from it open.
+        try:
+            _osascript(_CLOSE, copy.name)
+        except WordError:
+            pass
+        raise
     if not exported.is_file():
         raise WordError(f"Word saved no PDF for {source.name}.")
     shutil.move(exported, target)
-    return pages
+    return in_word, _count(_osascript(_PDF_PAGES, str(target)), target.name)
 
 
 def run(input_dir: Path, output_dir: Path, expected_pages: int) -> list[dict[str, Any]]:
@@ -123,8 +161,17 @@ def run(input_dir: Path, output_dir: Path, expected_pages: int) -> list[dict[str
 
     Returns:
         The manifest entries, one per document.
+
+    Raises:
+        WordError: Word failed; the manifest holds the documents exported before.
     """
-    files = sorted(p for p in input_dir.glob("*.docx") if not p.name.startswith("~$"))
+    if not input_dir.is_dir():
+        raise WordError("No DOCX files found.")
+    files = sorted(
+        p
+        for p in input_dir.iterdir()
+        if p.suffix.lower() == ".docx" and p.is_file() and not p.name.startswith("~$")
+    )
     if not files:
         raise WordError("No DOCX files found.")
     if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
@@ -140,7 +187,7 @@ def run(input_dir: Path, output_dir: Path, expected_pages: int) -> list[dict[str
         for source in files:
             before = _sha256(source)
             target = output_dir / f"{source.stem}.pdf"
-            pages = export_pdf(source, target, workspace)
+            in_word, pages = export_pdf(source, target, workspace)
             entries.append(
                 {
                     "source": source.name,
@@ -150,7 +197,8 @@ def run(input_dir: Path, output_dir: Path, expected_pages: int) -> list[dict[str
                     "pdfSha256": _sha256(target),
                     "wordVersion": version,
                     "platform": "macOS",
-                    "fieldsUpdated": False,
+                    "fieldsUpdatedBeforeExport": False,
+                    "pageCountInWord": in_word,
                     "pageCount": pages,
                     "expectedPages": expected_pages,
                     "pageCountMatches": expected_pages in (0, pages),
@@ -159,8 +207,10 @@ def run(input_dir: Path, output_dir: Path, expected_pages: int) -> list[dict[str
             )
     finally:
         shutil.rmtree(workspace, ignore_errors=True)
-    manifest = output_dir / "manifest.json"
-    manifest.write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        manifest = output_dir / "manifest.json"
+        manifest.write_text(
+            json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
     return entries
 
 
@@ -181,7 +231,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for entry in entries:
         print(f"{entry['source']}: {entry['pageCount']} page(s)")
-    return 0 if all(entry["pageCountMatches"] for entry in entries) else 1
+    for entry in entries:
+        if not entry["sourceUnchanged"]:
+            print(f"[ERROR] {entry['source']} changed during the check.", file=sys.stderr)
+    passed = all(entry["pageCountMatches"] and entry["sourceUnchanged"] for entry in entries)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

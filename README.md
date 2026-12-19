@@ -695,7 +695,7 @@ On macOS with Microsoft Word installed, `scripts/word_visual_qa_mac.py` exports 
 uv run python scripts/word_visual_qa_mac.py .dryforge/qa/docx .dryforge/qa/pages-mac
 ```
 
-Word opens a copy of each DOCX as a recipient would and does not update fields first; on export Word for Mac refreshes the table of contents itself. The manifest records the Word version, source and PDF SHA-256 hashes, page counts and `visualReview: pending`. The first run asks macOS for permission to control Word.
+Word opens a copy of each DOCX as a recipient would and does not update fields first; on export Word for Mac refreshes the table of contents itself. The manifest records the Word version, source and PDF SHA-256 hashes, the PDF's page count (`pageCount`), the count Word reported before that refresh (`pageCountInWord`) and `visualReview: pending`. A failure, a page mismatch or a source change gives a nonzero exit after the completed evidence is recorded. The first run asks macOS for permission to control Word.
 
 The manifest is always an array and records Word version/build, timestamps, source/updated-DOCX/PNG SHA-256 hashes, actual/expected page counts, and `visualReview: pending`. A successful render does not mark visual review complete: inspect every PNG and record observations separately against the manifest hash. This is not unattended Office hosting or PDF delivery. See the [September 15 Word QA record](docs/verification-20260915.md).
 

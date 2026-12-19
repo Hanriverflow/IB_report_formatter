@@ -679,7 +679,7 @@ macOS에 Microsoft Word가 있으면 `scripts/word_visual_qa_mac.py`가 쪽 PNG 
 uv run python scripts/word_visual_qa_mac.py .dryforge/qa/docx .dryforge/qa/pages-mac
 ```
 
-Word가 DOCX 사본을 받는 사람처럼 열며 필드를 먼저 갱신하지 않습니다. 내보낼 때 Mac용 Word가 목차를 스스로 갱신합니다. manifest에는 Word 버전, 원본·PDF의 SHA-256, 쪽수, `visualReview: pending`이 남습니다. 처음 실행할 때 macOS가 Word 제어 권한을 묻습니다.
+Word가 DOCX 사본을 받는 사람처럼 열며 필드를 먼저 갱신하지 않습니다. 내보낼 때 Mac용 Word가 목차를 스스로 갱신합니다. manifest에는 Word 버전, 원본·PDF의 SHA-256, PDF의 쪽수(`pageCount`), 그 갱신 전에 Word가 알린 쪽수(`pageCountInWord`), `visualReview: pending`이 남습니다. 실패, 쪽수 불일치, 검사 중 원본 변경은 끝난 기록을 남긴 뒤 비정상 종료합니다. 처음 실행할 때 macOS가 Word 제어 권한을 묻습니다.
 
 `manifest.json`은 항상 배열이며 Word 버전·시각, 원본/갱신 DOCX/PNG의 SHA-256, 실제·기대 페이지 수, `visualReview: pending`을 기록합니다. 렌더 성공만으로 시각검증을 완료하지 않습니다. 모든 PNG를 확인하고 manifest 해시와 연결한 별도 검토 기록을 남기십시오. [2026-09-15 Word 검증 기록](docs/verification-20260915.md)을 참고하십시오.
 
