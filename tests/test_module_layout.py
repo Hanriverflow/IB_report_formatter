@@ -476,6 +476,13 @@ def test_packaging_lists_match_engine_files() -> None:
     assert set(SPLIT_LAYOUT) - first_party == set()
 
 
+def test_agents_guide_names_every_engine_file() -> None:
+    """Eighteen modules of R8–R26 were missing from the guide's table (2026-12-20)."""
+    guide = (REPOSITORY_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    named = set(re.findall(r"`([a-z_]+\.py)`", guide))
+    assert {path.name for path in REPOSITORY_ROOT.glob("*.py")} - named == set()
+
+
 def test_split_files_on_disk_are_the_listed_ones() -> None:
     on_disk = {
         path.stem
