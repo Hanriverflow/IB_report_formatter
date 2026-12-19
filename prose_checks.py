@@ -37,7 +37,10 @@ from content_checks import _OBJECT, _context, _squeezed, _wording_paragraphs
 _RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
     (
         "double_passive",
-        re.compile(r"(?:되어|보여|쓰여|불리워|나뉘어|읽혀|잊혀|믿겨|담겨|짜여)(?:지|진|져|졌|질)"),
+        re.compile(
+            r"(?:되어|보여|쓰여|불리워|나뉘어|읽혀|잊혀|믿겨|담겨|짜여|열려|닫혀|모여|바뀌어|놓여)"
+            r"(?:지|진|져|졌|질)"
+        ),
         "a double passive; write the plain passive (`되어진다` → `된다`, `보여진다` → `보인다`)",
     ),
     (

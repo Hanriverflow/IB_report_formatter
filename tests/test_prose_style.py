@@ -63,6 +63,11 @@ def test_the_review_lines_give_one_entry_for_each_rule(tmp_path: Path) -> None:
         ("결과가 보여진다고 한다.", [("double_passive", "보여진")]),
         ("그렇게 쓰여졌다.", [("double_passive", "쓰여졌")]),
         ("계약에 담겨져 있다.", [("double_passive", "담겨져")]),
+        ("새로 열려진 계좌로 입금한다.", [("double_passive", "열려진")]),
+        ("기존 계좌는 닫혀졌다.", [("double_passive", "닫혀졌")]),
+        ("자금이 한 계좌에 모여진다.", [("double_passive", "모여진")]),
+        ("금리 조건이 바뀌어졌다.", [("double_passive", "바뀌어졌")]),
+        ("담보로 놓여진 자산이다.", [("double_passive", "놓여진")]),
         ("대주에게 있어서는 중요하다.", [("translated_phrase", "에게 있어서는")]),
         ("추가 자금을 필요로 함.", [("translated_phrase", "을 필요로 함")]),
         ("금리가 올랐다―차주의 부담이 커졌다.", [("dash", "―")]),
@@ -80,6 +85,10 @@ def test_each_rule_reads_its_forms(tmp_path: Path, text: str, expected: list) ->
     [
         "대출이 실행되어 지금까지 유지된다.",  # `되어 지금`: two words
         "결과를 보여 주었다.",
+        "계좌는 열려 있다.",  # a plain passive
+        "창구는 닫혀 있고 자금은 한 계좌에 모여 있다.",
+        "금리 조건이 바뀌어 지금은 다르다.",  # `바뀌어 지금`: two words
+        "담보로 놓여 있는 자산이다.",
         "담보는 차주의 본점에 있어 점검이 쉽다.",  # `에 있어`: is at
         "자금이 필요하다. 승인이 필요로 된다고 보지 않는다.",
         "기간은 2026—2028년이다.",  # a range of numbers
