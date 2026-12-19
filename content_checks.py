@@ -2494,10 +2494,11 @@ def mask_identifiers(value: Any) -> Any:
     of the value, at any depth, has the numbers that check lists masked as
     that check masks them; a number it does not list stays as written.
     Comparisons are made before this, on the text as shown. A change's
-    `changed_from` and `changed_to` are worked out again from the masked
+    `changed_from` and `changed_to`, and a missing locked paragraph's
+    `locked_part` and `shown_part`, are worked out again from the masked
     paragraphs when masking altered them, since the piece that differs can
-    be the digits of a number with no shape left to recognise; a change that
-    lies inside a masked number leaves both empty.
+    be the digits of a number with no shape left to recognise; a difference
+    that lies inside a masked number leaves both empty.
 
     Args:
         value: A list, a mapping, a string or any other JSON value.
@@ -2514,6 +2515,12 @@ def mask_identifiers(value: Any) -> Any:
         ):
             before, after = masked["before"], masked["after"]
             masked["changed_from"], masked["changed_to"] = _differing_middle(before[0], after[0])
+        if "locked_part" in value and any(
+            masked.get(side) != value.get(side) for side in ("text", "nearest")
+        ):
+            masked["locked_part"], masked["shown_part"] = _differing_middle(
+                _squeezed(_plain_text(masked["text"])), _squeezed(masked["nearest"]["text"])
+            )
         return masked
     if isinstance(value, list):
         return [mask_identifiers(item) for item in value]

@@ -348,6 +348,40 @@ def test_a_change_inside_a_number_is_still_found(tmp_path: Path) -> None:
     nowhere(new, two)
 
 
+def test_locked_wording_that_differs_inside_a_number_does_not_report_its_digits(
+    tmp_path: Path,
+) -> None:
+    # The piece that differs is a few digits: no shape is left to recognise there.
+    one, two = not_corporate("900101", "1"), not_corporate("900101", "2")
+    result = quoted(
+        tmp_path,
+        f"대표자 번호는 {two}이다. 주소는 가상이다.\n",
+        locked_text=f"대표자 번호는 {one}이다. 주소는 가상이다.\n",
+    )
+    (missing,) = result["locked_text"]["findings"]
+    shown = "대표자 번호는 90****-*******이다. 주소는 가상이다."
+    assert (missing["kind"], missing["text"], missing["nearest"]["text"]) == (
+        "missing",
+        shown,
+        shown,
+    )
+    assert (missing["locked_part"], missing["shown_part"]) == ("", "")
+    nowhere(result, one)
+    nowhere(result, two)
+
+
+def test_a_number_that_is_the_differing_part_of_locked_wording_is_masked(tmp_path: Path) -> None:
+    number = not_corporate("900101", "1")
+    result = quoted(
+        tmp_path,
+        "대표자 번호는 따로 알린다. 주소는 가상이다.\n",
+        locked_text=f"대표자 번호는 {number}이다. 주소는 가상이다.\n",
+    )
+    (missing,) = result["locked_text"]["findings"]
+    assert (missing["locked_part"], missing["shown_part"]) == ("90****-*******이", "따로알린")
+    nowhere(result, number)
+
+
 def test_every_quoting_list_masks_the_number(tmp_path: Path) -> None:
     number = not_corporate("900101", "1")
     front = FRONT.replace("---\n\n", "tables:\n  - total_rows: [2]\n---\n\n", 1)
