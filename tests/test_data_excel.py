@@ -146,3 +146,30 @@ def test_a_comparison_cell_inside_an_array_formula_counts_as_a_saved_formula(
         '<row r="5"><c r="A5"><f t="array" ref="A5:B5">X1:Y1</f><v>0</v></c><c r="B5">',
     )
     assert generate(EXCEL, tmp_path / "spilled", workbook=spilled)["cached_formulas"] == 2
+
+
+@pytest.mark.parametrize(
+    "master",
+    [
+        '<row r="1"><c r="B1"><f t="shared" ref="B1:B4" si="0">A1*2</f><v>1</v></c></row>',
+        '<row r="1"><c r="A1"><f t="shared" ref="A1:C4" si="0">D1*2</f><v>1</v></c>'
+        '<c r="C1"><f t="shared" si="0"/><v>1</v></c></row>',
+    ],
+)
+def test_a_typed_number_inside_a_shared_formula_range_is_still_an_input(
+    tmp_path: Path, master: str
+) -> None:
+    """Final review of 2026-12-20: a cell uses a shared formula only with its own <f>."""
+    book = workbook(tmp_path, '<row r="2">', master + '<row r="2">')
+    result = generate(EXCEL, tmp_path / "out", workbook=book)
+    assert result["ok"] and result["cached_formulas"] == 2
+
+
+def test_an_unreadable_formula_range_is_refused(tmp_path: Path) -> None:
+    book = workbook(
+        tmp_path,
+        '<row r="2">',
+        '<row r="1"><c r="A1"><f t="array" ref="가:나">X1</f><v>1</v></c></row><row r="2">',
+    )
+    with pytest.raises(DataError, match="수식 범위"):
+        generate(EXCEL, tmp_path / "out", workbook=book)

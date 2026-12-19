@@ -134,3 +134,16 @@ def test_a_conversion_without_a_window_needs_no_tkinter(tmp_path: Path) -> None:
     )
     assert done.returncode == 0, done.stderr[-400:]
     assert json.loads(result.read_text("utf-8"))["ok"] is True
+
+
+def test_a_failed_stored_check_holds_the_document(tmp_path: Path) -> None:
+    """2026-12-20 review: nothing failed when failed checks were left out of the count."""
+    from delivery_review import summarise
+
+    source = tmp_path / "case.md"
+    source.write_text("---\nprofile: plain\n---\n본문입니다.\n", "utf-8")
+    result = render_document(str(source), str(tmp_path / "out"))
+    assert result["ok"] and summarise(result)["blockers"] == {}
+    result["audit"]["terms"] = {"failed_checks": [{"relation": "a = b"}]}
+    review = summarise(result)
+    assert review["status"] == "hold" and review["blockers"] == {"term_conflicts": 1}

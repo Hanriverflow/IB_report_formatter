@@ -63,15 +63,12 @@ def test_chart_off_matches_legacy_code_panel(profile):
 @pytest.mark.parametrize("kind", ["bar", "line", "waterfall"])
 @pytest.mark.parametrize("type_key", ["chart_type", "type"])
 def test_chart_is_model_element_and_saved_image(kind, type_key):
-    from matplotlib.font_manager import FontProperties, findfont
+    from render_styles import RasterFontPolicy, collect_raster_font_diagnostics
 
-    from ib_renderer import FontPolicy
-
-    try:
-        findfont(FontProperties(family=FontPolicy.resolve_korean_font()), fallback_to_default=False)
-        korean_font_available = True
-    except ValueError:
-        korean_font_available = False
+    # The font the picture is drawn with, not the one the document names for its reader.
+    with collect_raster_font_diagnostics() as missing:
+        RasterFontPolicy.resolve("Malgun Gothic", "가상 매출")
+    korean_font_available = not missing
     markdown = CHART.replace("chart_type: bar", f"{type_key}: {kind}")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

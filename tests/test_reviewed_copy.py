@@ -190,6 +190,27 @@ def _body(insert: bytes) -> Callable[[bytes], bytes]:
             ),
             "내부 조건 태그",
         ),
+        (
+            "word/document.xml",
+            _body(
+                b'<w:p><w:moveFrom w:id="902" w:author="a"><w:r><w:t>x</w:t></w:r></w:moveFrom></w:p>'
+            ),
+            "수정 추적",
+        ),
+        (
+            "word/document.xml",
+            _body(
+                b'<w:p><w:moveTo w:id="903" w:author="a"><w:r><w:t>x</w:t></w:r></w:moveTo></w:p>'
+            ),
+            "수정 추적",
+        ),
+        (
+            "word/document.xml",
+            _body(
+                b'<w:sdt><w:sdtPr><w:tag w:val="ibrep.checks"/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt>'
+            ),
+            "내부 조건 태그",
+        ),
         ("word/comments.xml", b"<comments/>", "메모"),
         ("word/vbaProject.bin", b"macro", "매크로"),
         ("word/embeddings/oleObject1.bin", b"object", "포함 개체"),
@@ -219,6 +240,48 @@ def test_a_malformed_result_fails_as_json(
     path = tmp_path / "job/result.json"
     path.write_text(json.dumps(json.loads(path.read_text("utf-8")) | {key: value}), "utf-8")
     reviewed = _rewrite(manifest, resultSha256=sha256(path.read_bytes()).hexdigest())
+
+    code = main(
+        [
+            str(tmp_path / "job"),
+            "--pages",
+            str(manifest),
+            "--reviewed-manifest",
+            reviewed,
+            "--output-dir",
+            str(tmp_path / "out"),
+        ]
+    )
+
+    assert code == 1 and json.loads(capsys.readouterr().out)["status"] == "failed"
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_document_with_a_damaged_member_fails_as_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Final review of 2026-12-20: the copy command's zlib branch had no test."""
+    from scripts.reviewed_copy import main
+
+    manifest = evidence(tmp_path)
+    path = tmp_path / "job/document.docx"
+    raw = bytearray(path.read_bytes())
+    with ZipFile(path) as package:
+        item = package.getinfo("word/document.xml")
+    start = item.header_offset + 30 + len(item.filename.encode()) + 8
+    raw[start : start + 64] = bytes(64)
+    path.write_bytes(bytes(raw))
+    digest = sha256(bytes(raw)).hexdigest()
+    result = tmp_path / "job/result.json"
+    report = json.loads(result.read_text("utf-8"))
+    report["output"]["sha256"] = digest
+    result.write_text(json.dumps(report), "utf-8")
+    reviewed = _rewrite(
+        manifest,
+        sourceSha256=digest,
+        sourceSha256After=digest,
+        resultSha256=sha256(result.read_bytes()).hexdigest(),
+    )
 
     code = main(
         [

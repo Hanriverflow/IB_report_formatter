@@ -95,7 +95,8 @@ def _formula_ranges(sheet: etree._Element) -> list[tuple[int, int, int, int]]:
     ranges = []
     for formula in sheet.iter(_S + "f"):
         ref = formula.get("ref")
-        if ref is None:
+        # A shared formula's ref may span cells that do not use it; those that do carry <f>.
+        if ref is None or formula.get("t") not in ("array", "dataTable"):
             continue
         first, _, last = ref.partition(":")
         start, end = _position(first), _position(last or first)

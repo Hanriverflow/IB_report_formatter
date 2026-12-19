@@ -203,7 +203,8 @@ def draft(
             profile=layout.profile,
             layout={"cover": layout.cover, "toc": layout.toc, "disclaimer": layout.disclaimer},
         )
-    lines = [f"# {literal(title)}", "## Executive Summary"]
+    # Written as it is: the engine drops this heading only when it equals the title.
+    lines = [f"# {title}", "## Executive Summary"]
     if presentation:
         basis = "[확인 필요: 기준]" if presentation.basis == "미확정" else presentation.basis
         lines.append(f"**결정 요청** · {literal(presentation.request)}")
