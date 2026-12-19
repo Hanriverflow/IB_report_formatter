@@ -251,3 +251,18 @@ def test_history_id_cannot_redirect_output(tmp_path: Path, name: str) -> None:
     options = ["--output-dir", str(tmp_path / "out"), "--document-id", name, "--version", "1"]
     assert main([str(current.path), *options]) == 1
     assert not (tmp_path / "out").exists()
+
+
+def test_a_render_on_hold_keeps_its_review_on_hold(tmp_path: Path) -> None:
+    """2026-12-20 review: the tests did not notice the hold being dropped from the review."""
+    old = render(tmp_path, "old", "별도 서면으로 체결합니다.")
+    new = render(tmp_path, "new", "착공 승인일은 [확인 필요: 서면 회신]입니다.")
+    history = History(tmp_path, "hold", 1)
+    result = review(Request(new, old), history)
+    report = record(history)
+    assert (result["status"], report["status"]) == ("hold", "hold")
+    assert report["render_readiness"] == "hold"
+    assert report["blockers"] == ["작성 단계 보류"]
+    clear = History(tmp_path, "clear", 1)
+    assert review(Request(old), clear)["status"] == "review_required"
+    assert record(clear)["blockers"] == []

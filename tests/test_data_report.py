@@ -147,3 +147,13 @@ def test_external_copy_and_existing_job_are_protected(
     before = path.read_bytes()
     assert main(args) == 1
     assert path.read_bytes() == before
+
+
+def test_an_input_is_not_its_own_comparison(tmp_path: Path) -> None:
+    """2026-12-20 review: nothing noticed this refusal being removed."""
+    raw = json.loads((SAMPLES / "dcm.json").read_text("utf-8"))
+    raw["compare"]["bonds"] = dict(raw["inputs"]["bonds"])
+    path = tmp_path / "self-check.json"
+    path.write_text(json.dumps(raw), "utf-8")
+    with pytest.raises(DataError, match="재사용"):
+        prepare(path)

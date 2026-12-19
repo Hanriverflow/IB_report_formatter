@@ -102,3 +102,18 @@ def test_only_supplied_comparison_cells_reach_word_baseline(tmp_path: Path) -> N
     review = (job / "review.txt").read_text("utf-8")
     assert "Excel 저장 수식값 2개" in review and "기준값 2개 대조" in review
     assert "4,700" not in review and "66.0" not in review
+
+
+def test_an_encrypted_entry_is_refused_before_it_is_read(tmp_path: Path) -> None:
+    """2026-12-20 review: nothing noticed this refusal being removed; reading raised RuntimeError."""
+    path = workbook(tmp_path)
+    data = bytearray(path.read_bytes())
+    for signature, offset in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
+        at = data.find(signature)
+        while at != -1:
+            data[at + offset] |= 1  # general purpose bit 0: encrypted
+            at = data.find(signature, at + 4)
+    path.write_bytes(bytes(data))
+    with pytest.raises(DataError, match="압축 방식"):
+        generate(EXCEL, tmp_path / "new", workbook=path)
+    assert not (tmp_path / "new").exists()
