@@ -1,5 +1,6 @@
 """Purpose-specific, deterministic layout advice and optional decision blocks."""
 
+import re
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -128,6 +129,18 @@ def read_presentation(path: Path, available: set[str]) -> Presentation:
         ),
         sha256(blob).hexdigest(),
     )
+
+
+_MARKS: Final = re.compile(r"[$*_^~]|@(?=(?:tbl|fig)-)", re.IGNORECASE)
+
+
+def literal(text: str) -> str:
+    """Escape what the engine would still read as Markdown in accepted plain text.
+
+    `_line` and the brief's public names refuse most syntax; `$`, `*`, `_`, `^`,
+    `~` and a cross-reference mark pass them and must reach Word as written.
+    """
+    return _MARKS.sub(lambda match: "\\" + match[0], text)
 
 
 def pipe(rows: list[tuple[str, ...]]) -> str:

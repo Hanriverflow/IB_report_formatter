@@ -8,7 +8,7 @@ import yaml
 from data_metrics import Calculation
 from data_spec import Brief, DataError
 from data_units import Figure
-from report_layout import BLOCKS, PURPOSES, Presentation, pipe
+from report_layout import BLOCKS, PURPOSES, Presentation, literal, pipe
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +176,7 @@ def draft(
         "caption": template.caption,
         "columns": ["text", "number", "text"],
         "as_of": str(brief.as_of),
-        "source": _source(brief),
+        "source": literal(_source(brief)),
     }
     if brief.template == "dcm":
         table.update(total_rows=[4], total_tolerance="exact")
@@ -203,13 +203,13 @@ def draft(
             profile=layout.profile,
             layout={"cover": layout.cover, "toc": layout.toc, "disclaimer": layout.disclaimer},
         )
-    lines = [f"# {title}", "## Executive Summary"]
+    lines = [f"# {literal(title)}", "## Executive Summary"]
     if presentation:
         basis = "[확인 필요: 기준]" if presentation.basis == "미확정" else presentation.basis
-        lines.append(f"**결정 요청** · {presentation.request}")
+        lines.append(f"**결정 요청** · {literal(presentation.request)}")
         if presentation.conclusion:
-            lines.append(f"**핵심 판단** · {presentation.conclusion}")
-        lines.append(f"**기준일** {brief.as_of}  ·  {basis}  ·  {_source(brief)}")
+            lines.append(f"**핵심 판단** · {literal(presentation.conclusion)}")
+        lines.append(f"**기준일** {brief.as_of}  ·  {basis}  ·  {literal(_source(brief))}")
         names = dict(template.rows)
         lines.append(
             pipe(
@@ -241,7 +241,8 @@ def draft(
             heading, labels_row = BLOCKS[name]
             if name == "appendix" and presentation.layout.pages > 15:
                 lines.append("## ---")
-            lines.extend([f"## {heading}", pipe([labels_row, *items])])
+            written = [tuple(literal(cell) for cell in row) for row in items]
+            lines.extend([f"## {heading}", pipe([labels_row, *written])])
             specs.append({"columns": ["text"] * len(labels_row)})
     header = yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False, width=1000)
     lines.insert(0, f"---\n{header}---")
