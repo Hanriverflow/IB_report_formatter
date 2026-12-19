@@ -20,6 +20,7 @@ All notable changes to this project are documented in this file.
 - Fixed: a `locked_text` finding's `locked_part` and `shown_part` no longer hold the digits of a registration number when the locked and shown wording differ inside one. The authoring skills and the READMEs now name the two fields, which say where a missing paragraph differs from the nearest one.
 - Fixed: a finding's `context` (`unresolved_markers`, `office_notation`, `abbreviation_reuse`, `term_variants`, `prose_style`) no longer holds digits of a registration number when its 30 characters end inside one, or when the number holds a note mark or a zero-width character. A context is cut from the paragraph with its numbers already masked.
 - Fixed: an `identifier_shapes` entry's `heading` is masked like its context, and a marker or heading whose registration number holds a note mark or a zero-width character is masked in every list.
+- Fixed: `prose_style` and `term_variants` no longer quote the digits of a registration number that is partly inline code, in a `context` or in a `mixed_endings` example. They quote from the paragraph's wording with the number masked as the paragraph shows it, code included.
 
 ### 2026-12-20 — Whole-project review
 

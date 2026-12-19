@@ -2110,7 +2110,7 @@ _MAX_REQUIRED = 500
 _SPACES_RE = re.compile(r"\s+")
 
 
-def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, Any]]:
+def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, Any, str]]:
     """Every part's shown paragraphs as the wording checks read them.
 
     Like `_shown_parts`, but code is not wording: code panels are not read and
@@ -2119,13 +2119,20 @@ def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, A
     whitespace are one space. A paragraph that shows no character is left
     out, and a header or footer paragraph is listed once for the same text.
 
+    A registration number partly in inline code leaves a piece of itself in
+    that text, with no shape to recognise. Each paragraph therefore comes
+    with the text to quote from: the same text, character for character,
+    with the digits masked that `identifier_shapes` masks in the paragraph
+    as shown, code included.
+
     Args:
         doc: Open document to read without modifying it.
 
     Returns:
         Per paragraph, in the order a reader meets them: its part (`body`,
         `footnotes`, `endnotes`, `header`, `footer`), the last body heading
-        up to it (None outside the body), its text and its element.
+        up to it (None outside the body), its text, its element and the text
+        to quote from.
     """
     code_font = _code_font(doc)
 
@@ -2139,16 +2146,21 @@ def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, A
             text = "".join(character for character in text if character not in _ZERO_WIDTH)
         return _SPACES_RE.sub(" ", text).strip()
 
+    def quotable(shown: str, text: str, code: list[bool]) -> str:
+        # A mask changes digits alone, so both texts are reworded alike.
+        masked = _listed_masked(text)
+        return shown if masked == text else wording(masked, code)
+
     styles = _StyleLookup(doc)
-    found: list[tuple[str, str | None, str, Any]] = []
+    found: list[tuple[str, str | None, str, Any, str]] = []
     heading: str | None = None
     for paragraph, text, code in _visible_paragraphs(doc.element.body, code_font):
         style = styles.paragraph_style(Paragraph(paragraph, doc))
         if style is not None and style.name.startswith("Heading "):
             heading = " ".join(text.replace(_OBJECT, "").split()) or heading
-        text = wording(text, code)
-        if text.replace(_OBJECT, "").strip():
-            found.append(("body", heading, text, paragraph))
+        shown = wording(text, code)
+        if shown.replace(_OBJECT, "").strip():
+            found.append(("body", heading, shown, paragraph, quotable(shown, text, code)))
     parts = sorted(
         (
             (list(_MARKER_PARTS).index(part.content_type), str(part.partname), part)
@@ -2166,14 +2178,14 @@ def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, A
                 continue
         label = _MARKER_PARTS[part.content_type]
         for paragraph, text, code in _visible_paragraphs(root, code_font):
-            text = wording(text, code)
-            if not text.replace(_OBJECT, "").strip():
+            shown = wording(text, code)
+            if not shown.replace(_OBJECT, "").strip():
                 continue
             if label in ("header", "footer"):
-                if (label, text) in repeated:
+                if (label, shown) in repeated:
                     continue
-                repeated.add((label, text))
-            found.append((label, None, text, paragraph))
+                repeated.add((label, shown))
+            found.append((label, None, shown, paragraph, quotable(shown, text, code)))
     return found
 
 
@@ -2235,7 +2247,10 @@ def term_variants(doc: DocxDocument, groups: Any) -> tuple[list[dict[str, Any]],
     declared = {
         name: _expressions(value, f"term_groups[{name!r}]", 2) for name, value in groups.items()
     }
-    paragraphs = [(label, heading, text) for label, heading, text, _ in _wording_paragraphs(doc)]
+    paragraphs = [
+        (label, heading, text, quotable)
+        for label, heading, text, _, quotable in _wording_paragraphs(doc)
+    ]
     found: list[dict[str, Any]] = []
     for name, expressions in declared.items():
         # Longest first: Python tries alternatives in order at each place.
@@ -2243,7 +2258,7 @@ def term_variants(doc: DocxDocument, groups: Any) -> tuple[list[dict[str, Any]],
             "|".join(re.escape(item) for item in sorted(expressions, key=len, reverse=True))
         )
         used: dict[str, dict[str, Any]] = {}
-        for label, heading, text in paragraphs:
+        for label, heading, text, quotable in paragraphs:
             for match in pattern.finditer(text):
                 entry = used.get(match.group())
                 if entry is None:
@@ -2252,7 +2267,7 @@ def term_variants(doc: DocxDocument, groups: Any) -> tuple[list[dict[str, Any]],
                         "count": 1,
                         "part": label,
                         "heading": heading,
-                        "context": _context(text, match.start(), match.end()),
+                        "context": _context(quotable, match.start(), match.end()),
                     }
                 else:
                     entry["count"] += 1
@@ -2303,7 +2318,7 @@ def required_items(doc: DocxDocument, required: Any) -> tuple[list[dict[str, Any
         else:
             raise ValueError(f"{what} must be an expression or an object with name and any")
     # A line break cannot be in a squeezed paragraph: no match runs across two.
-    joined = "\n".join(_squeezed(text) for _, _, text, _ in _wording_paragraphs(doc))
+    joined = "\n".join(_squeezed(text) for _, _, text, _, _ in _wording_paragraphs(doc))
     found = [
         {"name": name, "any": expressions}
         for name, expressions in items

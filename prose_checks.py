@@ -126,10 +126,10 @@ def prose_style(doc: DocxDocument, excluded: Iterable[str] = ()) -> list[dict[st
     found: list[dict[str, Any]] = []
     tables: dict[Any, dict[str, Any]] = {}
     rows: dict[Any, dict[Any, int | None]] = {}
-    for label, heading, text, paragraph in _wording_paragraphs(doc):
+    for label, heading, text, paragraph, quotable in _wording_paragraphs(doc):
         if kept and _squeezed(text.replace(_OBJECT, "")) in kept:
             continue
-        masked = _QUOTED_RE.sub(lambda quoted: _OBJECT * len(quoted.group()), text)
+        masked = _unquoted(text)
         for rule, pattern, reason in _RULES:
             for match in pattern.finditer(masked):
                 if rule == "dash" and match.start() <= _LABEL_MAX_CHARS:
@@ -143,7 +143,7 @@ def prose_style(doc: DocxDocument, excluded: Iterable[str] = ()) -> list[dict[st
                         "text": match.group().strip(),
                         "part": label,
                         "heading": heading,
-                        "context": _context(text, match.start(), match.end()),
+                        "context": _context(quotable, match.start(), match.end()),
                         "reason": reason,
                     }
                 )
@@ -160,7 +160,12 @@ def prose_style(doc: DocxDocument, excluded: Iterable[str] = ()) -> list[dict[st
                 if kind is not None and column is not None:
                     entry = tables.setdefault(table, {"heading": heading, "columns": {}})
                     endings = entry["columns"].setdefault(column, {"sentences": [], "nominal": []})
-                    endings[kind].append(cell)
+                    # Counted as shown; the example a table gives is quoted.
+                    endings[kind].append(
+                        cell
+                        if quotable is text
+                        else _unquoted(quotable).replace(_OBJECT, "").strip()
+                    )
     for entry in tables.values():
         mixing = [
             (column, endings)
@@ -185,6 +190,11 @@ def prose_style(doc: DocxDocument, excluded: Iterable[str] = ()) -> list[dict[st
                 }
             )
     return found
+
+
+def _unquoted(text: str) -> str:
+    """A text whose quotations are object marks, one for each character."""
+    return _QUOTED_RE.sub(lambda quotation: _OBJECT * len(quotation.group()), text)
 
 
 def _grid_column(paragraph: Any, rows: dict[Any, dict[Any, int | None]]) -> int | None:

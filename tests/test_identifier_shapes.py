@@ -624,3 +624,43 @@ def test_a_marker_that_holds_a_number_read_through_what_word_does_not_show_is_ma
     assert shown.startswith("[확인 필요: 87****-") and shown.endswith("*******]")
     assert len(result["identifier_shapes"]) == 1
     no_digits_of(result, number)
+
+
+def partly_code(number: str) -> str:
+    """A number whose third and fourth digits are inline code."""
+    return f"{number[:2]}`{number[2:4]}`{number[4:]}"
+
+
+@pytest.mark.parametrize("name", ["term_variants", "prose_style"])
+def test_a_number_partly_in_inline_code_is_masked_where_wording_is_quoted(
+    tmp_path: Path, name: str
+) -> None:
+    # The wording checks do not read code, so what they quote of such a
+    # number is a piece of it; `identifier_shapes` reads the whole number.
+    number = distinct()
+    body, options = beside(name, partly_code(number), ("left", "right"))
+    result = quoted(tmp_path, body, **options)
+    assert len(result["identifier_shapes"]) == 2 * len(GAPS)
+    assert len(entries(result, name)) == (len(GAPS) if name == "term_variants" else 2 * len(GAPS))
+    no_digits_of(result, number)
+
+
+def test_a_number_partly_in_inline_code_is_masked_in_a_table_cell_given_as_an_example(
+    tmp_path: Path,
+) -> None:
+    number = distinct()
+    written = partly_code(number)
+    result = quoted(
+        tmp_path,
+        "| 구분 | 내용 |\n|---|---|\n"
+        f"| 가 | 대표자 번호 {written} 를 기재한다. |\n"
+        f"| 나 | 대표자 번호 {written} 를 기재함 |\n"
+        "| 다 | 대표자의 주소를 따로 기재한다. |\n",
+    )
+    (mixed,) = result["prose_style"]
+    assert mixed["examples"] == [
+        "대표자 번호 87**-******* 를 기재한다.",
+        "대표자 번호 87**-******* 를 기재함",
+    ]
+    assert (mixed["sentences"], mixed["nominal"]) == (2, 1)
+    no_digits_of(result, number)
