@@ -7,7 +7,7 @@
     </w:pPr>
     <w:r>
       <w:rPr>
-        <w:rFonts w:ascii="Calibri" w:eastAsia="Calibri" w:hAnsi="Calibri"/>
+        <w:rFonts w:ascii="Calibri" w:eastAsia="Malgun Gothic" w:hAnsi="Calibri"/>
         <w:color w:val="404040"/>
         <w:sz w:val="18"/>
       </w:rPr>
@@ -15,7 +15,7 @@
     </w:r>
     <w:r>
       <w:rPr>
-        <w:rFonts w:ascii="Calibri" w:eastAsia="Calibri" w:hAnsi="Calibri"/>
+        <w:rFonts w:ascii="Calibri" w:eastAsia="Malgun Gothic" w:hAnsi="Calibri"/>
         <w:color w:val="404040"/>
         <w:sz w:val="18"/>
       </w:rPr>
@@ -25,7 +25,7 @@
     </w:r>
     <w:r>
       <w:rPr>
-        <w:rFonts w:ascii="Calibri" w:eastAsia="Calibri" w:hAnsi="Calibri"/>
+        <w:rFonts w:ascii="Calibri" w:eastAsia="Malgun Gothic" w:hAnsi="Calibri"/>
         <w:color w:val="404040"/>
         <w:sz w:val="18"/>
       </w:rPr>
@@ -33,7 +33,7 @@
     </w:r>
     <w:r>
       <w:rPr>
-        <w:rFonts w:ascii="Calibri" w:eastAsia="Calibri" w:hAnsi="Calibri"/>
+        <w:rFonts w:ascii="Calibri" w:eastAsia="Malgun Gothic" w:hAnsi="Calibri"/>
         <w:color w:val="404040"/>
         <w:sz w:val="18"/>
       </w:rPr>

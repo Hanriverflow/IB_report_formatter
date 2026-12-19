@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### 2026-12-20 — Fonts Word draws
+
+- Fixed: Hangul beside Arial or Calibri (running header, disclaimer page, code blocks) is in the style's Korean font. The Latin font was written into the East Asian slot, so Word substituted Batang on a Mac.
+- Fixed: no text falls through to the template theme's Cambria. The document defaults of every profile name the style's body and Korean fonts.
+- Fixed: footnotes use Word's built-in `footnote text` and `footnote reference` styles: small size, single spacing, a raised number. The styles were not defined, so notes were larger than the body.
+- Fixed: the contents styles are Word's built-in `toc 1` to `toc 4`, so entries keep their design when Word updates the contents. The custom `TOC 1` to `TOC 4` were never used.
+
 ### 2026-12-20 — Whole-project review
 
 - Fixed: the runner reports a missing dependency as JSON again (CI on `main` had failed on this since R21–R26).

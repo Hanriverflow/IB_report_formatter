@@ -3,7 +3,7 @@
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
-        <w:rFonts w:ascii="Malgun Gothic" w:cstheme="minorBidi" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
+        <w:rFonts w:ascii="Malgun Gothic" w:cs="Malgun Gothic" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
         <w:sz w:val="18"/>
         <w:szCs w:val="18"/>
         <w:lang w:bidi="ar-SA" w:eastAsia="ko-KR" w:val="en-US"/>
@@ -218,7 +218,7 @@
       <w:outlineLvl w:val="0"/>
     </w:pPr>
     <w:rPr>
-      <w:rFonts w:ascii="Malgun Gothic" w:cstheme="majorBidi" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
+      <w:rFonts w:ascii="Malgun Gothic" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
       <w:b/>
       <w:bCs/>
       <w:color w:val="1A2270"/>
@@ -245,7 +245,7 @@
       <w:outlineLvl w:val="1"/>
     </w:pPr>
     <w:rPr>
-      <w:rFonts w:ascii="Malgun Gothic" w:cstheme="majorBidi" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
+      <w:rFonts w:ascii="Malgun Gothic" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
       <w:b/>
       <w:bCs/>
       <w:color w:val="1A2270"/>
@@ -269,7 +269,7 @@
       <w:outlineLvl w:val="2"/>
     </w:pPr>
     <w:rPr>
-      <w:rFonts w:ascii="Malgun Gothic" w:cstheme="majorBidi" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
+      <w:rFonts w:ascii="Malgun Gothic" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
       <w:b/>
       <w:bCs/>
       <w:color w:val="1A2270"/>
@@ -293,7 +293,7 @@
       <w:outlineLvl w:val="3"/>
     </w:pPr>
     <w:rPr>
-      <w:rFonts w:ascii="Malgun Gothic" w:cstheme="majorBidi" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
+      <w:rFonts w:ascii="Malgun Gothic" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
       <w:b/>
       <w:bCs/>
       <w:i/>
@@ -511,7 +511,7 @@
       <w:contextualSpacing/>
     </w:pPr>
     <w:rPr>
-      <w:rFonts w:ascii="Malgun Gothic" w:cstheme="majorBidi" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
+      <w:rFonts w:ascii="Malgun Gothic" w:eastAsia="Malgun Gothic" w:hAnsi="Malgun Gothic"/>
       <w:b/>
       <w:color w:val="1A2270"/>
       <w:spacing w:val="5"/>
@@ -11869,8 +11869,8 @@
       <w:sz w:val="18"/>
     </w:rPr>
   </w:style>
-  <w:style w:customStyle="1" w:styleId="TOC1" w:type="paragraph">
-    <w:name w:val="TOC 1"/>
+  <w:style w:styleId="TOC1" w:type="paragraph">
+    <w:name w:val="toc 1"/>
     <w:pPr>
       <w:spacing w:after="40" w:before="0"/>
       <w:ind w:left="0"/>
@@ -11882,8 +11882,8 @@
       <w:sz w:val="18"/>
     </w:rPr>
   </w:style>
-  <w:style w:customStyle="1" w:styleId="TOC2" w:type="paragraph">
-    <w:name w:val="TOC 2"/>
+  <w:style w:styleId="TOC2" w:type="paragraph">
+    <w:name w:val="toc 2"/>
     <w:pPr>
       <w:spacing w:after="0" w:before="0"/>
       <w:ind w:left="288"/>
@@ -11895,8 +11895,8 @@
       <w:sz w:val="20"/>
     </w:rPr>
   </w:style>
-  <w:style w:customStyle="1" w:styleId="TOC3" w:type="paragraph">
-    <w:name w:val="TOC 3"/>
+  <w:style w:styleId="TOC3" w:type="paragraph">
+    <w:name w:val="toc 3"/>
     <w:pPr>
       <w:spacing w:after="0" w:before="0"/>
       <w:ind w:left="576"/>
@@ -11908,8 +11908,8 @@
       <w:sz w:val="16"/>
     </w:rPr>
   </w:style>
-  <w:style w:customStyle="1" w:styleId="TOC4" w:type="paragraph">
-    <w:name w:val="TOC 4"/>
+  <w:style w:styleId="TOC4" w:type="paragraph">
+    <w:name w:val="toc 4"/>
     <w:pPr>
       <w:spacing w:after="0" w:before="0"/>
       <w:ind w:left="864"/>
@@ -11919,6 +11919,21 @@
       <w:b w:val="0"/>
       <w:color w:val="404040"/>
       <w:sz w:val="16"/>
+    </w:rPr>
+  </w:style>
+  <w:style w:styleId="FootnoteText" w:type="paragraph">
+    <w:name w:val="footnote text"/>
+    <w:pPr>
+      <w:spacing w:after="0" w:line="240" w:lineRule="auto"/>
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="16"/>
+    </w:rPr>
+  </w:style>
+  <w:style w:styleId="FootnoteReference" w:type="character">
+    <w:name w:val="footnote reference"/>
+    <w:rPr>
+      <w:vertAlign w:val="superscript"/>
     </w:rPr>
   </w:style>
 </w:styles>

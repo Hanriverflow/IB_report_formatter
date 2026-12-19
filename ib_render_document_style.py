@@ -384,6 +384,7 @@ class DocumentStyler:
     def create_styles(self):
         """Create all custom IB styles"""
         styles = self.doc.styles
+        FontStyler.name_default_fonts(self.doc)
 
         # Do not inherit an unrelated Word theme's title colour or borders.
         self._setup_heading_style(
@@ -453,27 +454,36 @@ class DocumentStyler:
         bullet.paragraph_format.space_after = STYLE.BULLET_SPACE_AFTER
         FontStyler.set_east_asian_font(bullet)
 
-        # Built-in TOC styles used by Word field updates
+        # Word writes contents entries and notes in its own built-in styles, found
+        # by these names; a custom style named "TOC 1" is not one of them.
         self._setup_toc_style(
-            self._get_or_create_style("TOC 1", WD_STYLE_TYPE.PARAGRAPH),
+            self._builtin_style("toc 1", "TOC1", WD_STYLE_TYPE.PARAGRAPH),
             STYLE.BODY_SIZE,
             bold=True,
         )
         self._setup_toc_style(
-            self._get_or_create_style("TOC 2", WD_STYLE_TYPE.PARAGRAPH),
+            self._builtin_style("toc 2", "TOC2", WD_STYLE_TYPE.PARAGRAPH),
             Pt(10),
             left_indent=Inches(0.2),
         )
         self._setup_toc_style(
-            self._get_or_create_style("TOC 3", WD_STYLE_TYPE.PARAGRAPH),
+            self._builtin_style("toc 3", "TOC3", WD_STYLE_TYPE.PARAGRAPH),
             STYLE.SMALL_SIZE,
             left_indent=Inches(0.4),
         )
         self._setup_toc_style(
-            self._get_or_create_style("TOC 4", WD_STYLE_TYPE.PARAGRAPH),
+            self._builtin_style("toc 4", "TOC4", WD_STYLE_TYPE.PARAGRAPH),
             STYLE.SMALL_SIZE,
             left_indent=Inches(0.6),
         )
+        note = self._builtin_style("footnote text", "FootnoteText", WD_STYLE_TYPE.PARAGRAPH)
+        note.font.size = STYLE.SMALL_SIZE
+        note.paragraph_format.line_spacing = 1.0
+        note.paragraph_format.space_after = Pt(0)
+        mark = self._builtin_style(
+            "footnote reference", "FootnoteReference", WD_STYLE_TYPE.CHARACTER
+        )
+        mark.font.superscript = True
 
     def _setup_heading_style(
         self,
@@ -505,6 +515,15 @@ class DocumentStyler:
             return self.doc.styles.add_style(name, style_type)
         except ValueError:
             return self.doc.styles[name]
+
+    def _builtin_style(self, name: str, style_id: str, style_type):
+        """Get or define one of Word's built-in styles, under the name and ID Word writes."""
+        try:
+            style = self.doc.styles.add_style(name, style_type, builtin=True)
+        except ValueError:
+            return self.doc.styles[name]
+        style.style_id = style_id
+        return style
 
     def _setup_toc_style(
         self,

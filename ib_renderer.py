@@ -308,7 +308,7 @@ class CoverRenderer:
             type_run = type_para.add_run(report_type)
             FontStyler.apply_run_style(
                 type_run,
-                font_name=STYLE.COVER_FONT,
+                korean_font=STYLE.COVER_FONT,
                 font_size=Pt(11),
                 bold=True,
                 color=STYLE.DARK_GRAY,
@@ -320,7 +320,7 @@ class CoverRenderer:
             sector_run = sector_para.add_run(sector.upper())
             FontStyler.apply_run_style(
                 sector_run,
-                font_name=STYLE.COVER_FONT,
+                korean_font=STYLE.COVER_FONT,
                 font_size=Pt(10),
                 color=STYLE.MEDIUM_GRAY,
             )
@@ -336,7 +336,7 @@ class CoverRenderer:
             id_run = id_para.add_run(cover_identity)
             FontStyler.apply_run_style(
                 id_run,
-                font_name=STYLE.COVER_FONT,
+                korean_font=STYLE.COVER_FONT,
                 font_size=Pt(15),
                 bold=True,
                 color=STYLE.NAVY,
@@ -348,7 +348,7 @@ class CoverRenderer:
         title_run = title_para.add_run(cover_title)
         FontStyler.apply_run_style(
             title_run,
-            font_name=STYLE.COVER_FONT,
+            korean_font=STYLE.COVER_FONT,
             font_size=Pt(24),
             bold=True,
             color=STYLE.NAVY,
@@ -364,7 +364,7 @@ class CoverRenderer:
             subtitle_run = subtitle_para.add_run(subtitle)
             FontStyler.apply_run_style(
                 subtitle_run,
-                font_name=STYLE.COVER_FONT,
+                korean_font=STYLE.COVER_FONT,
                 font_size=Pt(12),
                 italic=True,
                 color=STYLE.DARK_GRAY,
@@ -412,7 +412,7 @@ class CoverRenderer:
         run = paragraph.add_run(notice)
         FontStyler.apply_run_style(
             run,
-            font_name=STYLE.COVER_FONT,
+            korean_font=STYLE.COVER_FONT,
             font_size=Pt(8.5),
             color=STYLE.DARK_GRAY,
         )
@@ -491,7 +491,7 @@ class CoverRenderer:
             label_run = label_para.add_run(label.upper())
             FontStyler.apply_run_style(
                 label_run,
-                font_name=STYLE.COVER_FONT,
+                korean_font=STYLE.COVER_FONT,
                 font_size=Pt(9.5),
                 bold=True,
                 color=STYLE.DARK_GRAY,
@@ -503,7 +503,7 @@ class CoverRenderer:
             value_run = value_para.add_run(value)
             FontStyler.apply_run_style(
                 value_run,
-                font_name=STYLE.COVER_FONT,
+                korean_font=STYLE.COVER_FONT,
                 font_size=STYLE.BODY_SIZE,
                 color=STYLE.DARK_GRAY,
             )

@@ -764,7 +764,7 @@
       </w:pPr>
       <w:r>
         <w:rPr>
-          <w:rFonts w:ascii="Arial" w:eastAsia="Arial" w:hAnsi="Arial"/>
+          <w:rFonts w:ascii="Arial" w:eastAsia="Malgun Gothic" w:hAnsi="Arial"/>
           <w:b/>
           <w:color w:val="808080"/>
           <w:sz w:val="18"/>
@@ -780,7 +780,7 @@
       </w:pPr>
       <w:r>
         <w:rPr>
-          <w:rFonts w:ascii="Calibri" w:eastAsia="Calibri" w:hAnsi="Calibri"/>
+          <w:rFonts w:ascii="Calibri" w:eastAsia="Malgun Gothic" w:hAnsi="Calibri"/>
           <w:color w:val="808080"/>
           <w:sz w:val="18"/>
         </w:rPr>

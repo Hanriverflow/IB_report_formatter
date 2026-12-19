@@ -88,7 +88,7 @@ Existing `md_to_word.py` and `ib-report` remain entry points. On Windows, use a 
 | `md_parse_html_tables.py` | HTML tables from converter output |
 | `md_parse_blocks.py` | Code fences, footnotes, LaTeX blocks, Base64 images |
 | `ib_renderer.py` | One composition path for all callers (`IBDocumentRenderer`), cover and disclaimer, `_metadata_text`; re-exports the element renderers below |
-| `ib_render_fonts.py` | Run font styling and the raster font choice (`FontStyler`, `FontPolicy`) |
+| `ib_render_fonts.py` | Run font styling, the document's default fonts and the raster font choice (`FontStyler`, `FontPolicy`) |
 | `ib_render_document_style.py` | Document styles, table styles, generator signature |
 | `ib_render_footnotes.py` | Native footnotes and local link rebasing before save |
 | `ib_render_media.py` | Images, charts, LaTeX equations |
@@ -483,11 +483,13 @@ class LogFormatter(logging.Formatter):
 
 ## Korean Text Handling
 
-- Use East Asian font setting for Korean text support:
-```python
-def set_east_asian_font(element, font_name: str = "Malgun Gothic"):
-    rPr.rFonts.set(qn('w:eastAsia'), font_name)
-```
+- Font slots (2026-12-20): every font slot (`ascii`, `hAnsi`, `eastAsia`, `cs`) of every run and paragraph mark resolves to a font the render's style names, never through a theme attribute. The template's theme gave Cambria and, for Hangul, a face Word picks by `w:themeFontLang` (`ja-JP`, not to be changed).
+  - The document defaults name `STYLE.BODY_FONT` for `ascii`, `hAnsi` and `cs` and `STYLE.KOREAN_FONT` for `eastAsia` in every profile (`FontStyler.name_default_fonts`, called by `DocumentStyler.create_styles`). A run or style that names some slots takes the rest from there, so a new run needs no font to stay off the theme.
+  - The East Asian slot is always one of the style's Korean fonts: `KOREAN_FONT`, or `COVER_FONT` and `TOC_FONT` where the cover and the contents set their font in every slot (`FontStyler.apply_run_style(korean_font=...)`, the `toc` styles). `apply_run_style(font_name=...)` names a Latin font and never writes it into the East Asian slot: Arial and Calibri have no Hangul, so Word substituted a font of its own (Batang on a Mac). Write the slot through `FontStyler.set_east_asian_font`, never with a Latin name.
+  - `set_east_asian_font` removes the theme attributes of a template style it touches (`w:cstheme` too).
+  - The contents and footnote styles are Word's built-in ones, not custom: `toc 1` to `toc 4` (IDs `TOC1` to `TOC4`), `footnote text` (`FootnoteText`: `SMALL_SIZE`, single spacing, no space after) and `footnote reference` (`FootnoteReference`: raised). Word writes an updated contents entry and a note in the style of that name; a custom style named `TOC 1` is never used, and the entries came out in the document defaults. Look them up as `doc.styles["toc 1"]`. The static contents preview keeps its direct formatting.
+  - `tests/test_font_slots.py` resolves every run and paragraph mark of every corpus document by itself (run, character style, paragraph style, table style, defaults) and must not call the engine's font code.
+  - Known limits, measured in Word for Mac 16.114. When Word updates the contents it writes each entry's paragraph mark with the theme's minor font by itself, so an exported PDF still embeds Cambria for one blank glyph per entry; the entry's text is in the `toc` style. Only the theme's own minor font would change that, which is a separate owner decision. An empty spacer paragraph (after a table) takes its line height from the defaults' font, so it is taller than under the theme's Cambria: about 0.6 pt with Calibri, 7 to 9 pt with Malgun Gothic.
 
 - Korean sentence endings for boundary detection:
 ```python

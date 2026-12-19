@@ -920,8 +920,9 @@ def setup_term_sheet_styles(doc: Any) -> None:
     explicitly. Automatic spacing between East Asian text and Latin letters or
     numbers (`w:autoSpaceDE`/`w:autoSpaceDN`) is off, so `300억원`, `SPC에` and
     `36개월` print tight as in Korean term sheets. The East Asian language is
-    `ko-KR`. Unformatted paragraph marks (table cells, spacers) use the body font
-    and size, so Word does not size their lines at the 11pt template default.
+    `ko-KR`. Unformatted paragraph marks (table cells, spacers) use the body size
+    (and the body font every profile's defaults name), so Word does not size
+    their lines at the 11pt template default.
     Heading 2 gets the accent colour and a 1pt accent rule; Heading 3 the accent.
 
     Args:
@@ -932,12 +933,6 @@ def setup_term_sheet_styles(doc: Any) -> None:
     _set_child(paragraph_defaults, "w:wordWrap", _PPR_AFTER_KINSOKU[1:], val="1")
     _set_child(paragraph_defaults, "w:autoSpaceDE", _PPR_AFTER_KINSOKU[4:], val="0")
     _set_child(paragraph_defaults, "w:autoSpaceDN", _PPR_AFTER_KINSOKU[5:], val="0")
-    fonts = run_defaults.get_or_add_rFonts()
-    for theme in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme"):
-        fonts.attrib.pop(qn(f"w:{theme}"), None)
-    fonts.set(qn("w:ascii"), STYLE.BODY_FONT)
-    fonts.set(qn("w:hAnsi"), STYLE.BODY_FONT)
-    fonts.set(qn("w:eastAsia"), STYLE.KOREAN_FONT)
     run_defaults.sz_val = STYLE.BODY_SIZE
     half_points = str(int(round(STYLE.BODY_SIZE.pt * 2)))
     _set_child(run_defaults, "w:szCs", _RPR_AFTER_SZ_CS, val=half_points)
