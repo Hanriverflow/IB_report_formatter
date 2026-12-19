@@ -25,6 +25,7 @@ All notable changes to this project are documented in this file.
 ### 2026-12-20 — Ordinary Markdown in a report
 
 - Fixed: in `ib-report` and `ib-memo` the short items of a numbered list are list items. They were drawn as `Heading 2` and entered the table of contents; so were indented sub-items, and the later items of a list whose first item is a sentence. A lone short numbered line (`1. 개요` with blank lines around it and no list before it) is a heading as before.
+- Fixed: a callout may hold a blank quote line (`>`) and list lines. The blank line used to end the box, show a `>` in the body and start a second box titled `KEY INSIGHT`; `> - 항목` lines ran together on one line. A blank quote line is now a line break in the same box and each list line starts on its own line, with its marker as written. A labelled line (`> [주의] …`) after a blank quote line still starts a new callout.
 
 ### 2026-12-20 — Whole-project review
 

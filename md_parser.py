@@ -7,6 +7,8 @@ Changelog (ordinary Markdown in a report):
     - FIXED: In the IB profiles a short numbered line that stands in a list
       (indented, beside another numbered item, or continuing a loose list's
       numbers) is a list item; only a lone line is still a heading.
+    - FIXED: A bare `>` inside a callout breaks the line instead of ending the
+      box, and a quote line that starts a list item starts on a new line.
 
 Changelog (list marker hang):
     - FIXED: A list marker followed only by whitespace or HTML anchors (`1.   `,
@@ -1308,7 +1310,10 @@ class MarkdownParser:
                 # The callout body is unescaped here and parsed again when
                 # rendered, so where it held an escaped `@` is kept apart.
                 sources: list[str] = []
+                # What joins each line to the one before it: a space or a line break.
+                joins: list[str] = []
                 quote_tokens: TokenMap = {}
+                after_blank = False
                 while i < len(lines):
                     bq_match = self.BLOCKQUOTE_PATTERN.match(lines[i].strip())
                     if bq_match is None:
@@ -1316,25 +1321,38 @@ class MarkdownParser:
                         anchored = self._anchor_led_line(lines[i], self.BLOCKQUOTE_PATTERN)
                         if anchored is not None:
                             bq_match = self._ANCHORED_QUOTE_RE.match(anchored)
-                    if bq_match:
-                        source = bq_match.group(1)
-                        if self._terms is not None:
-                            # Callouts render their body without inline math.
-                            source = TextParser.tokenize_terms(
-                                source,
-                                self._terms,
-                                quote_tokens,
-                                latex=False,
-                            )
-                        bq_lines.append(TextParser.cleanup_text(source))
-                        sources.append(source)
+                    if bq_match is None:
+                        if lines[i].strip() != ">":
+                            break
+                        # A bare `>` in a quote breaks the line before the next
+                        # quote line and shows nothing at the quote's end.
+                        after_blank = True
                         i += 1
-                    else:
+                        continue
+                    source = bq_match.group(1)
+                    if after_blank and self._QUOTE_LABEL_RE.match(TextParser.cleanup_text(source)):
+                        # A line with its own label starts the next callout.
                         break
+                    listed = self._list_match(self.BULLET_PATTERN, source) or self._list_match(
+                        self.NUMBERED_LIST_PATTERN, source
+                    )
+                    joins.append("\n" if after_blank or listed else " ")
+                    after_blank = False
+                    if self._terms is not None:
+                        # Callouts render their body without inline math.
+                        source = TextParser.tokenize_terms(
+                            source,
+                            self._terms,
+                            quote_tokens,
+                            latex=False,
+                        )
+                    bq_lines.append(TextParser.cleanup_text(source))
+                    sources.append(source)
+                    i += 1
 
-                title, body = self._extract_blockquote_title(bq_lines)
-                escaped_ats = self._quote_escaped_ats(sources)
-                source_body = self._quote_source_body(bq_lines, sources)
+                title, body = self._extract_blockquote_title(bq_lines, joins)
+                escaped_ats = self._quote_escaped_ats(sources, joins)
+                source_body = self._quote_source_body(bq_lines, sources, joins)
                 quote: Blockquote
                 if quote_tokens:
                     # The runs made here carry what the offsets protected.
@@ -2047,8 +2065,25 @@ class MarkdownParser:
     # ── Blockquote helpers ──────────────────────────────────────────────────
 
     @staticmethod
+    def _join_quote_lines(lines: list[str], joins: list[str]) -> str:
+        """Join a callout's lines, each after its own join.
+
+        Args:
+            lines: The callout's lines, perhaps without the first (a label alone).
+            joins: For every line of the callout, what joins it to the line
+                before: a space, or a line break after a bare `>` and before a
+                list line. The first line shown has none.
+
+        Returns:
+            The callout body.
+        """
+        shown = joins[len(joins) - len(lines) :]
+        return "".join(join + line for join, line in zip(shown, lines, strict=True)).strip()
+
+    @staticmethod
     def _extract_blockquote_title(
         bq_lines: list[str],
+        joins: list[str],
     ) -> tuple[str, str]:
         """
         Extract title from blockquote lines.
@@ -2068,20 +2103,23 @@ class MarkdownParser:
                 remainder = label_match.group(2).strip()
                 body_lines = ([remainder] if remainder else []) + bq_lines[1:]
 
-        body = " ".join(body_lines).strip()
+        body = MarkdownParser._join_quote_lines(body_lines, joins)
         return title, body
 
     @classmethod
-    def _quote_source_body(cls, bq_lines: list[str], sources: list[str]) -> str | None:
+    def _quote_source_body(
+        cls, bq_lines: list[str], sources: list[str], joins: list[str]
+    ) -> str | None:
         """The callout body as written, before its escapes were resolved.
 
         It is the body `_extract_blockquote_title` gives, made from the source
         lines: the same label is taken off the first line (its brackets may be
-        escaped) and the lines are joined with spaces.
+        escaped) and the lines are joined the same way.
 
         Args:
             bq_lines: The unescaped quote lines.
             sources: The same lines as written (term references as tokens).
+            joins: What joins each line to the one before (`_join_quote_lines`).
 
         Returns:
             The source body, or None when it cannot read differently from the
@@ -2104,7 +2142,7 @@ class MarkdownParser:
                 return None
             remainder = written.group(2).strip()
             lines = ([remainder] if remainder else []) + lines[1:]
-        return " ".join(lines).strip()
+        return cls._join_quote_lines(lines, joins)
 
     @staticmethod
     def _quote_rereads_escapes(body: str, escaped_ats: tuple[int, ...], source_body: str) -> bool:
@@ -2138,7 +2176,7 @@ class MarkdownParser:
         return rendered != written
 
     @classmethod
-    def _quote_escaped_ats(cls, sources: list[str]) -> tuple[int, ...]:
+    def _quote_escaped_ats(cls, sources: list[str], joins: list[str]) -> tuple[int, ...]:
         """Offsets in a callout body of each `@` its lines escape.
 
         As in `TextParser.escaped_ats`, the lines are unescaped and joined twice
@@ -2147,6 +2185,7 @@ class MarkdownParser:
 
         Args:
             sources: The callout's lines as written (after `> `).
+            joins: What joins each line to the one before (`_join_quote_lines`).
 
         Returns:
             The offsets in the body `_extract_blockquote_title` makes, in order.
@@ -2154,10 +2193,10 @@ class MarkdownParser:
         if not any("\\@" in source for source in sources):
             return ()
         _, first = cls._extract_blockquote_title(
-            [TextParser.cleanup_text(source, at_as="0") for source in sources]
+            [TextParser.cleanup_text(source, at_as="0") for source in sources], joins
         )
         _, second = cls._extract_blockquote_title(
-            [TextParser.cleanup_text(source, at_as="1") for source in sources]
+            [TextParser.cleanup_text(source, at_as="1") for source in sources], joins
         )
         return tuple(
             index

@@ -168,3 +168,146 @@ def test_numbered_lists_are_drawn_as_list_items_and_stay_out_of_the_contents(
         ("IB Body", text) for text in items
     ]
     assert [text for style, text in shown if style.startswith("Heading")] == ["1. 담보"]
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# A CALLOUT MAY HOLD A BLANK QUOTE LINE AND LIST LINES
+# ═══════════════════════════════════════════════════════════════════════════════
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+CALLOUT = (
+    "> [요약] 조건부 승인 의견으로 상정합니다.\n"
+    ">\n"
+    "> - 선순위 차입금은 EBITDA의 2.61배입니다.\n"
+    "> - 이자보상배율은 5.05배입니다.[^1]\n"
+    ">\n"
+    "> 둘째 문단입니다.\n"
+    "\n"
+    "[^1]: 가상 각주.\n"
+)
+CALLOUT_BODY = (
+    "조건부 승인 의견으로 상정합니다.\n"
+    "- 선순위 차입금은 EBITDA의 2.61배입니다.\n"
+    "- 이자보상배율은 5.05배입니다.\n"
+    "둘째 문단입니다."
+)
+
+
+def _quotes(source: str, profile: str = "ib-report") -> list[tuple[str, str]]:
+    """Title and text of every callout, after checking that nothing else was read."""
+    model = MarkdownParser(profile=profile).parse(source)
+    assert {e.element_type for e in model.elements} == {ElementType.BLOCKQUOTE}
+    return [(e.content.title, e.content.text) for e in model.elements]
+
+
+def _saved(source: str, profile: str = "ib-report", front: str = ""):
+    model = MarkdownParser(profile=profile).parse(front + source)
+    document = IBDocumentRenderer(
+        options=RenderOptions(profile=profile, strict=True, include_cover=False, include_toc=False)
+    ).render(model)
+    stream = BytesIO()
+    document.save(stream)
+    return Document(BytesIO(stream.getvalue()))
+
+
+def _boxes(document) -> list[list[str]]:
+    """The paragraph texts of every callout box, a line break shown as a newline."""
+    return [
+        [paragraph.text for paragraph in table.rows[0].cells[0].paragraphs]
+        for table in document.tables
+    ]
+
+
+@pytest.mark.parametrize("profile", ["ib-report", "ib-memo", "plain"])
+def test_a_callout_with_a_blank_quote_line_and_bullets_is_one_box(profile: str) -> None:
+    document = _saved(CALLOUT, profile)
+    assert _boxes(document) == [["▶ 요약", CALLOUT_BODY]]
+    assert [p.text for p in document.paragraphs if ">" in p.text] == []
+    # The footnote mark inside the box is a native footnote reference.
+    cell = document.tables[0].rows[0].cells[0]
+    assert len(list(cell._tc.iter(f"{W}footnoteReference"))) == 1
+
+
+def test_a_blank_quote_line_breaks_the_line_and_plain_lines_still_join() -> None:
+    assert _quotes("> 첫 문단의 첫 줄\n> 첫 문단의 둘째 줄\n>\n>   \n> 둘째 문단\n") == [
+        ("KEY INSIGHT", "첫 문단의 첫 줄 첫 문단의 둘째 줄\n둘째 문단")
+    ]
+
+
+@pytest.mark.parametrize("marker", ["-", "*", "+", "1.", "2."])
+def test_a_quote_line_that_starts_a_list_item_starts_on_a_new_line(marker: str) -> None:
+    source = f"> [참고] 조건은 다음과 같다.\n> {marker} 가상 항목 하나\n> 이어지는 줄\n"
+    assert _quotes(source) == [
+        ("참고", f"조건은 다음과 같다.\n{marker} 가상 항목 하나 이어지는 줄")
+    ]
+
+
+def test_a_blank_quote_line_at_the_end_is_taken_with_the_quote() -> None:
+    model = MarkdownParser(profile="ib-report").parse("> 가상 인용문\n>\n>\n\n본문이다.\n")
+    assert [e.element_type for e in model.elements] == [
+        ElementType.BLOCKQUOTE,
+        ElementType.PARAGRAPH,
+    ]
+    assert model.elements[0].content.text == "가상 인용문"
+    assert model.elements[1].content.text == "본문이다."
+
+
+def test_a_labelled_line_after_a_blank_quote_line_starts_a_new_callout() -> None:
+    assert _quotes("> [요약] 하나\n>\n> [주의] 둘\n> 셋\n") == [("요약", "하나"), ("주의", "둘 셋")]
+    # Without the blank quote line the label is text of the same callout, as before.
+    assert _quotes("> [요약] 하나\n> [주의] 둘\n") == [("요약", "하나 [주의] 둘")]
+
+
+@pytest.mark.parametrize(
+    ("source", "shown"),
+    [
+        (">\n\n본문이다.\n", [">", "본문이다."]),
+        (">\n> 가상 인용문\n", [">"]),
+        (">본문이다.\n", [">본문이다."]),
+        ("본문이다.\n>\n", ["본문이다. >"]),
+    ],
+)
+def test_a_bare_quote_mark_outside_a_quote_reads_as_before(source: str, shown: list[str]) -> None:
+    model = MarkdownParser(profile="ib-report").parse(source)
+    paragraphs = [e.content.text for e in model.elements if e.element_type == ElementType.PARAGRAPH]
+    assert paragraphs == shown
+
+
+def test_an_escaped_reference_after_a_break_stays_text(tmp_path: Path) -> None:
+    path = tmp_path / "report.md"
+    path.write_text(
+        "---\nprofile: ib-report\ntitle: 가상 보고서\ncompany: 가상증권㈜\n"
+        "layout: {cover: false, toc: false, disclaimer: false}\n"
+        "tables:\n  - id: tbl-x\n    caption: 가상 표\n---\n"
+        "> [참고] 첫 문단 \\@tbl-x 하나\n>\n> - 표는 @tbl-x 이고 주소는 \\@tbl-x 이다\n\n"
+        "| 구분 | 값 |\n|---|---|\n| 가 | 1 |\n",
+        encoding="utf-8",
+    )
+    model = parse_markdown_file(str(path))
+    assert model.warnings == []
+    document = IBDocumentRenderer(options=RenderOptions(strict=True)).render(model)
+    cell = document.tables[0].rows[0].cells[0]
+    instructions = [node.text.strip() for node in cell._tc.iter(f"{W}instrText")]
+    assert instructions == ["REF _Ref_tbl_x \\h \\* CHARFORMAT"]
+    shown = "".join(node.text or "" for node in cell._tc.iter(f"{W}t"))
+    assert shown.count("@tbl-x") == 2
+
+
+def test_escapes_and_html_breaks_read_once_beside_the_new_breaks() -> None:
+    source = "> 첫 \\*별\\* 줄\n> - 둘<br>셋\n>\n> 넷 \\[주의\\]\n"
+    assert _boxes(_saved(source)) == [["▌ KEY INSIGHT", "첫 *별* 줄\n- 둘\n셋\n넷 [주의]"]]
+
+
+def test_term_values_keep_their_runs_after_a_break() -> None:
+    front = '---\nterms:\n  amount: "500억원"\n  tenor: "3년"\n---\n'
+    model = MarkdownParser(profile="ib-report").parse(
+        front + "> [참고] 금액 {{amount}}\n>\n> - 만기 {{tenor}}\n"
+    )
+    quote = model.elements[0].content
+    assert quote.text == "금액 500억원\n- 만기 3년"
+    assert [(run.text, run.term_key) for run in quote.runs] == [
+        ("금액 ", None),
+        ("500억원", "amount"),
+        ("\n- 만기 ", None),
+        ("3년", "tenor"),
+    ]

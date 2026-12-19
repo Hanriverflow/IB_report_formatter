@@ -597,6 +597,7 @@ The plugin runner and portable converter always use strict mode and provide **no
 
 - Headings, paragraphs, emphasis, pipe tables, lists, blockquotes/callouts, local/base64 images, code blocks and existing diagram/LaTeX rendering.
 - Bullet markers are `-`, `*` and `+`. Headings go from `#` to `######`; levels 5 and 6 use the level 4 style. A closed code fence keeps its text exactly, including blank lines at its end.
+- Inside a callout (`> …`) a bare `>` line is a line break in the same box, and a quote line that starts a list item (`> - item`, `> 1. item`) starts on its own line with its marker as written. A line with its own label (`> [주의] …`) after a bare `>` starts a new callout.
 - A backslash escapes any ASCII punctuation character (`\#`, `\%`, `\*`, `\<`). Code, link destinations and text between dollar signs (`$5\%$`) keep their backslashes.
 - Emphasis follows CommonMark's flanking rule: `2 * 3 * 4` and a note marker followed by a space (`* 주요 매출처`) stay literal.
 - Converter-style `<sup>…</sup>` and `<sub>…</sub>` in text, headings, lists and pipe-table cells become superscript or subscript (`CO<sub>2</sub>`, `**1.5<sup>%</sup>**`); the text inside keeps its emphasis. Only a balanced pair without attributes counts: an unclosed, unpaired, mismatched, nested or empty tag, one with attributes or spaces, an escaped `\<sup>` and tags in code or link destinations stay text as written.
