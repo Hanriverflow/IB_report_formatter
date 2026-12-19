@@ -3,11 +3,15 @@
 from collections.abc import Mapping
 from html import escape
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 from urllib.parse import quote
 
-from data_spec import Json
 from delivery_review import _LABELS, Readiness
+
+if TYPE_CHECKING:
+    # The runner imports this module before it reports a missing dependency as JSON;
+    # data_spec loads python-docx through input_safety.
+    from data_spec import Json
 
 _HELP: Final = {
     "draft": "최종본으로 전환하기 전에 작성자 확인을 받으세요.",
@@ -65,7 +69,7 @@ def _section(title: str, entries: list[str]) -> str:
     return f"<section><h2>{escape(title)}</h2>{''.join(entries)}</section>"
 
 
-def _metric(stats: Mapping[str, Json], name: str) -> str:
+def _metric(stats: "Mapping[str, Json]", name: str) -> str:
     entry = stats.get(name)
     if not isinstance(entry, dict):
         return "미요청"
@@ -97,7 +101,7 @@ def _page(status: str, caption: str, sections: str, file: str = "") -> str:
 
 
 def screen(
-    readiness: Readiness, file: str, *, external: bool, stats: Mapping[str, Json] | None = None
+    readiness: Readiness, file: str, *, external: bool, stats: "Mapping[str, Json] | None" = None
 ) -> str:
     """Use only aggregate counts and safe computed messages, not document excerpts."""
     checks = stats or {}
