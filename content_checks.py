@@ -2404,9 +2404,12 @@ def fonts_used(doc: DocxDocument) -> list[dict[str, Any]]:
 # IDENTIFIER SHAPES (H11)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# Six digits and seven, joined by a hyphen or dash, spaces or nothing, and
-# not part of a longer run of digits. Any script's digits are read.
-_REGISTRATION_RE = re.compile(r"(?<![\d-])(\d{6})(?: ?[-‐‑–−] ?| ?)(\d{7})(?![\d-])")
+# Six digits and seven, joined by a hyphen or dash (the full-width hyphen
+# too), spaces or nothing, and not part of a longer run of digits. A
+# no-break space is a space. Any script's digits are read.
+_REGISTRATION_RE = re.compile(
+    r"(?<![\d-])(\d{6})(?:[ \u00a0]?[-‐‑–−－][ \u00a0]?|[ \u00a0]?)(\d{7})(?![\d-])"
+)
 _RESIDENT_WEIGHTS = (2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5)
 _CORPORATE_WEIGHTS = (1, 2) * 6
 # Seventh digit to the century of birth: 1, 2, 5, 6 for the 1900s and 3, 4,
@@ -2434,8 +2437,9 @@ def identifier_shapes(doc: DocxDocument) -> list[dict[str, Any]]:
     e-mail addresses, bank accounts and postal addresses stand in letters
     and term sheets by right and are not listed. Every part's shown text is
     read, code included (`_shown_parts`). A number is six digits and seven,
-    joined by a hyphen, a space or nothing, whose first six are a date, whose
-    seventh digit is 1 to 8 and whose last is the check digit of a resident
+    joined by a hyphen or dash (the full-width hyphen too), a space (a
+    no-break space too) or nothing, whose first six are a date, whose seventh
+    digit is 1 to 8 and whose last is the check digit of a resident
     registration number (1 to 4) or of a foreigner registration number (5 to
     8). A number of a birth from October 2020 on is listed without that
     test: those numbers have no check digit. A number that fails the test

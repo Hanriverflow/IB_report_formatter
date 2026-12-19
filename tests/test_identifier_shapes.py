@@ -117,7 +117,18 @@ def test_each_kind_is_read_by_its_seventh_digit_and_check(
 
 
 @pytest.mark.parametrize(
-    "joined", ["{a}-{b}", "{a} - {b}", "{a}{b}", "{a} {b}", "{a}–{b}", "{a}‑{b}"]
+    "joined",
+    [
+        "{a}-{b}",
+        "{a} - {b}",
+        "{a}{b}",
+        "{a} {b}",
+        "{a}–{b}",
+        "{a}‑{b}",
+        "{a}－{b}",  # full-width hyphen, as full-width digits are typed
+        "{a}\u00a0{b}",
+        "{a}\u00a0-\u00a0{b}",
+    ],
 )
 def test_the_two_halves_may_be_joined_in_several_ways(tmp_path: Path, joined: str) -> None:
     first, rest = resident("900101", "123456").split("-")
@@ -296,6 +307,14 @@ def test_a_marker_beside_a_number_does_not_repeat_it(tmp_path: Path) -> None:
     assert "90****-*******" in marker["context"]
     assert len(result["identifier_shapes"]) == 1
     nowhere(result, number)
+
+
+def test_a_marker_beside_a_full_width_joined_number_does_not_repeat_it(tmp_path: Path) -> None:
+    number = not_corporate("900101", "1").replace("-", "－")
+    result = quoted(tmp_path, f"대표자 번호는 {number}이다 [확인 필요: 삭제 여부].\n")
+    (marker,) = result["unresolved_markers"]
+    assert "90****－*******" in marker["context"]
+    assert number[7:] not in json.dumps(result, ensure_ascii=False)
 
 
 def test_a_changed_paragraph_does_not_repeat_its_number(tmp_path: Path) -> None:

@@ -11,6 +11,10 @@ All notable changes to this project are documented in this file.
 - Fixed: footnotes use Word's built-in `footnote text` and `footnote reference` styles: small size, single spacing, a raised number. The styles were not defined, so notes were larger than the body.
 - Fixed: the contents styles are Word's built-in `toc 1` to `toc 4`, so entries keep their design when Word updates the contents. The custom `TOC 1` to `TOC 4` were never used.
 
+### 2026-12-20 — Content check quality (P6–P10)
+
+- Fixed: `identifier_shapes` reads a registration number whose halves are joined by a full-width hyphen (`－`) or a no-break space, and the other lists mask it.
+
 ### 2026-12-20 — Whole-project review
 
 - Fixed: the runner reports a missing dependency as JSON again (CI on `main` had failed on this since R21–R26).
