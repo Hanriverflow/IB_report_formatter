@@ -150,11 +150,12 @@ def test_a_table_that_mixes_endings_is_listed_once(tmp_path: Path) -> None:
         "rule": "mixed_endings",
         "part": "body",
         "heading": "1. 검토",
+        "columns": [2],
         "sentences": 2,
         "nominal": 1,
         "examples": ["기준금리에 가산금리를 더하여 정한다.", "만기에 원금 전액을 일시 상환함"],
-        "reason": "one table ends its cells both as sentences and as nominal phrases; "
-        "use one ending",
+        "reason": "a table column ends its cells both as sentences and as nominal "
+        "phrases; use one ending in the column",
     }
 
 
@@ -174,6 +175,67 @@ def test_two_tables_are_judged_apart(tmp_path: Path) -> None:
     one = "| 구분 | 내용 |\n|---|---|\n| 금리 | 기준금리에 가산금리를 더하여 정한다. |\n| 담보 | 신탁을 설정하여 담보로 한다. |\n"
     two = "| 구분 | 내용 |\n|---|---|\n| 상환 | 만기에 원금 전액을 일시 상환함 |\n| 비용 | 차주가 모든 비용을 부담함 |\n"
     assert run(tmp_path, one + "\n문단이다.\n\n" + two)["prose_style"] == []
+
+
+def test_a_label_column_beside_a_sentence_column_is_not_listed(tmp_path: Path) -> None:
+    # Labels that happen to end in 임 or 함 (`책임`, `포함`) are no nominal sentences.
+    table = (
+        "| 항목 | 내용 |\n|---|---|\n"
+        "| 선순위 대출 원리금 상환 책임 | 차주는 만기에 원금을 일시 상환한다. |\n"
+        "| 시공사의 책임준공 의무 포함 | 시공사는 준공 기한을 지켜야 한다. |\n"
+        "| 신탁 수익권에 대한 질권 설정임 | 대주를 위하여 질권을 설정한다. |\n"
+    )
+    assert run(tmp_path, table)["prose_style"] == []
+
+
+def test_the_columns_that_mix_are_named_and_only_their_cells_counted(tmp_path: Path) -> None:
+    table = (
+        "| 항목 | 차주의 의무 | 대주의 권리 |\n|---|---|---|\n"
+        "| 선순위 대출 원리금 상환 책임 | 만기에 원금을 일시 상환한다. | 기한의 이익을 상실시킬 수 있음 |\n"
+        "| 시공사의 책임준공 의무 포함 | 준공 기한을 반드시 지키도록 함 | 손해배상을 청구할 수 있다. |\n"
+        "| 신탁 수익권에 대한 질권 설정임 | 대주를 위하여 질권을 설정한다. | 질권을 실행하여 변제에 충당함 |\n"
+    )
+    (entry,) = run(tmp_path, table)["prose_style"]
+    assert (entry["rule"], entry["columns"]) == ("mixed_endings", [2, 3])
+    assert (entry["sentences"], entry["nominal"]) == (3, 3)
+    assert entry["examples"] == ["만기에 원금을 일시 상환한다.", "준공 기한을 반드시 지키도록 함"]
+
+
+def test_fewer_than_three_judged_cells_in_a_column_list_nothing(tmp_path: Path) -> None:
+    table = (
+        "| 구분 | 내용 | 비고 |\n|---|---|---|\n"
+        "| 금리 | 기준금리에 가산금리를 더하여 정한다. | 분기마다 다시 정하기로 한다. |\n"
+        "| 상환 | 만기에 원금 전액을 일시 상환함 | 해당 없음 |\n"
+    )
+    assert run(tmp_path, table)["prose_style"] == []
+
+
+SPANS = FRONT.replace("---\n\n", "tables:\n  - spans: true\n---\n\n", 1)
+MERGED_ACROSS = (
+    "| 구분 | 내용 | 비고 |\n|---|---|---|\n"
+    "| 금리 | 기준금리에 가산금리를 더하여 정한다. | 해당 없음 |\n"
+    "| 상환 | 만기에 원금 전액을 일시 상환한다. | 해당 없음 |\n"
+    "| 담보 | 예금반환채권에 대한 신탁을 설정하기로 함 | << |\n"
+)
+
+
+def test_a_cell_merged_across_columns_belongs_to_no_column(tmp_path: Path) -> None:
+    assert run(tmp_path, MERGED_ACROSS, SPANS, name="merged")["prose_style"] == []
+    apart = MERGED_ACROSS.replace("<<", "해당 없음")
+    (entry,) = run(tmp_path, apart, SPANS, name="apart")["prose_style"]
+    assert (entry["columns"], entry["sentences"], entry["nominal"]) == ([2], 2, 1)
+
+
+def test_a_cell_merged_down_counts_once_in_its_column(tmp_path: Path) -> None:
+    table = (
+        "| 구분 | 내용 |\n|---|---|\n"
+        "| 금리 | 기준금리에 가산금리를 더하여 정한다. |\n"
+        "| 상환 | ^^ |\n"
+        "| 담보 | 만기에 원금 전액을 일시 상환함 |\n"
+        "| 비용 | 차주가 모든 비용을 부담하도록 함 |\n"
+    )
+    (entry,) = run(tmp_path, table, SPANS)["prose_style"]
+    assert (entry["columns"], entry["sentences"], entry["nominal"]) == ([2], 1, 2)
 
 
 def test_the_list_never_changes_ok_and_is_always_there(tmp_path: Path) -> None:

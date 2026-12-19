@@ -52,8 +52,8 @@ Changelog (option files in a Korean code page, plan item P10):
 Changelog (prose points, hangeul-gosu review H5):
     - `prose_style` lists genre-neutral wording points (`prose_checks`): a
       double passive, `~에 있어서`, `~을 필요로 하다`, a dash or exclamation
-      mark in a sentence, an emoji, `단순한 A가 아니라 B`, and a table that
-      mixes sentence endings. Code, quoted text, locked wording and house
+      mark in a sentence, an emoji, `단순한 A가 아니라 B`, and a table with a
+      column that mixes sentence endings. Code, quoted text, locked wording and house
       wording are not read. Advice only: it never changes `ok`.
 
 Changelog (fonts, hangeul-gosu review H15):

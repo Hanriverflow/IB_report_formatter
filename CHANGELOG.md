@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file.
 
 - Fixed: `identifier_shapes` reads a registration number whose halves are joined by a full-width hyphen (`－`) or a no-break space, and the other lists mask it.
 - Fixed: the runner reads `--locked-text` and `--document-checks` files saved as EUC-KR or CP949 (Notepad's ANSI), in the draft's order after UTF-8. UTF-16 still fails its own check, with or without `charset-normalizer` installed.
+- Changed: `prose_style`'s `mixed_endings` judges each table column on its own and names the columns that mix in `columns`. A table with a label column beside a sentence column is no longer listed; a cell merged across columns is not counted.
 
 ### 2026-12-20 — Whole-project review
 
