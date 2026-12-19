@@ -68,6 +68,21 @@ def test_sheet_relationship_and_cached_comparisons(tmp_path: Path) -> None:
         ('r="B2"', 'r="B3"', "중복"),
         ('r="B2"', 'r="D2"', "B2"),
         ("만기", "미지정", "시트"),
+        # 2026-12-20 review: only the master cell of an array formula or data table
+        # carries <f>; its other result cells were read as typed numbers.
+        (
+            '<row r="2">',
+            '<row r="1"><c r="B1"><f t="array" ref="B1:B4">A1:A4*2</f><v>1</v></c></row>'
+            '<row r="2">',
+            "수식 셀",
+        ),
+        (
+            '<row r="2">',
+            '<row r="1"><c r="A1"><f t="dataTable" ref="A1:C3" r1="A9"/><v>1</v></c></row>'
+            '<row r="2">',
+            "수식 셀",
+        ),
+        ("<v>3100", "<v>31<!--x-->00", "저장된 숫자"),
         ("<worksheet ", "<!DOCTYPE worksheet><worksheet ", "DTD"),
         ("<v>700", "<v>1e500", "자릿수"),
         ('Target="', 'TargetMode="External" Target="', "내부"),
@@ -117,3 +132,17 @@ def test_an_encrypted_entry_is_refused_before_it_is_read(tmp_path: Path) -> None
     with pytest.raises(DataError, match="압축 방식"):
         generate(EXCEL, tmp_path / "new", workbook=path)
     assert not (tmp_path / "new").exists()
+
+
+def test_a_comparison_cell_inside_an_array_formula_counts_as_a_saved_formula(
+    tmp_path: Path,
+) -> None:
+    plain = workbook(tmp_path, "<f>SUM(B2:B4)</f>", "")
+    assert generate(EXCEL, tmp_path / "plain", workbook=plain)["cached_formulas"] == 1
+    plain.unlink()
+    spilled = workbook(
+        tmp_path,
+        '<row r="5"><c r="B5"><f>SUM(B2:B4)</f>',
+        '<row r="5"><c r="A5"><f t="array" ref="A5:B5">X1:Y1</f><v>0</v></c><c r="B5">',
+    )
+    assert generate(EXCEL, tmp_path / "spilled", workbook=spilled)["cached_formulas"] == 2
