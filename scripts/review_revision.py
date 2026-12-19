@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import zlib
 from collections.abc import Sequence
 from pathlib import Path
 from zipfile import BadZipFile
@@ -39,7 +40,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         history = History(args.output_dir, args.document_id, args.version)
         result = review(Request(current, previous, args.policy), history)
-    except (OSError, ValueError, BadZipFile, KeyError, RuntimeError, TypeError) as exc:
+    except (
+        OSError,
+        ValueError,
+        BadZipFile,
+        KeyError,
+        RuntimeError,
+        TypeError,
+        AttributeError,
+        zlib.error,
+    ) as exc:
+        # A damaged member or an unexpected shape is a failed input, never a traceback.
         message = (
             str(exc) if isinstance(exc, EvidenceError) else "입력 형식·경로·이력 중복을 확인하세요."
         )

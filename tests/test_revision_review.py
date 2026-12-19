@@ -316,3 +316,45 @@ def test_text_the_block_readers_skip_is_still_protected(tmp_path: Path, kind: st
     locked.write_text('{"locked":[{"heading":"보호","text":"숨은 조건 100억원"}]}', "utf-8")
     kept = History(tmp_path, "kept", 1)
     assert review(Request(edited("100억원"), edited("100억원"), locked), kept)["status"] != "hold"
+
+
+@pytest.mark.parametrize("damage", ["deflate", "body"])
+def test_a_damaged_document_fails_as_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], damage: str
+) -> None:
+    """2026-12-20 review: a corrupt member or a missing body ended in a traceback."""
+    from io import BytesIO
+    from zipfile import ZIP_DEFLATED, ZipFile
+
+    source = render(tmp_path, "source", "## 개요\n\n본문 문장입니다.\n").path / "document.docx"
+    path = tmp_path / "damaged.docx"
+    if damage == "body":
+        target = BytesIO()
+        with ZipFile(source) as old, ZipFile(target, "w", ZIP_DEFLATED) as new:
+            for item in old.infolist():
+                blob = old.read(item)
+                if item.filename == "word/document.xml":
+                    blob = blob.replace(b"w:body", b"w:bodx")
+                new.writestr(item, blob)
+        path.write_bytes(target.getvalue())
+    else:
+        raw = bytearray(source.read_bytes())
+        with ZipFile(source) as package:
+            item = package.getinfo("word/document.xml")
+        start = item.header_offset + 30 + len(item.filename.encode()) + 8
+        raw[start : start + 64] = bytes(64)
+        path.write_bytes(bytes(raw))
+
+    code = main(
+        [
+            str(path),
+            "--output-dir",
+            str(tmp_path / "h"),
+            "--document-id",
+            "damaged",
+            "--version",
+            "1",
+        ]
+    )
+
+    assert code == 1 and json.loads(capsys.readouterr().out)["status"] == "failed"

@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+import zlib
 from collections.abc import Sequence
 from pathlib import Path
 from zipfile import BadZipFile
@@ -24,7 +25,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         files = candidates(args.source, args.pages, args.reviewed_manifest, args.revision)
         publish_local(files, args.output_dir)
-    except (OSError, ValueError, KeyError, TypeError, BadZipFile) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        BadZipFile,
+        AttributeError,
+        zlib.error,
+    ) as exc:
+        # A damaged member or an unexpected shape is a failed input, never a traceback.
         reason = (
             str(exc) if isinstance(exc, EvidenceError) else "검토 파일과 새 저장 경로를 확인하세요."
         )

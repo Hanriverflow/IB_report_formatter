@@ -203,3 +203,34 @@ def test_review_marks_internal_tags_and_embedded_content_are_refused(
     _safe_document(clean)
     with pytest.raises(EvidenceError, match=message):
         _safe_document(_with_part(clean, name, change))
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("render_warnings", [5]), ("locked_text", "x"), ("audit", {"terms": [1], "issues": []})],
+)
+def test_a_malformed_result_fails_as_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], key: str, value: object
+) -> None:
+    """2026-12-20 review: an unvalidated result.json ended in a traceback."""
+    from scripts.reviewed_copy import main
+
+    manifest = evidence(tmp_path)
+    path = tmp_path / "job/result.json"
+    path.write_text(json.dumps(json.loads(path.read_text("utf-8")) | {key: value}), "utf-8")
+    reviewed = _rewrite(manifest, resultSha256=sha256(path.read_bytes()).hexdigest())
+
+    code = main(
+        [
+            str(tmp_path / "job"),
+            "--pages",
+            str(manifest),
+            "--reviewed-manifest",
+            reviewed,
+            "--output-dir",
+            str(tmp_path / "out"),
+        ]
+    )
+
+    assert code == 1 and json.loads(capsys.readouterr().out)["status"] == "failed"
+    assert not (tmp_path / "out").exists()
