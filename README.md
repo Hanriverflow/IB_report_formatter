@@ -4,7 +4,14 @@ Markdown → editable Word for investment-banking reports and Korean business do
 
 [한국어 설명](README.ko.md) · [Current integration record](docs/pr-consolidation-20260926.md) · [Release checklist](#release-checklist)
 
+## Data-backed IB memos
+
+Source checkout: `uv run python scripts/data_report.py samples/data/dcm.json --output-dir /new/job`.
+The [data guide](docs/data-report.md) and [decision memo walkthrough](docs/practical-report.md) cover six financial templates, explicit Excel cells, layout choices and reviewed local copies. The Windows app has separate Markdown, data memo and revision actions. Data jobs produce ordinary Markdown, a private ledger and a strict `render/document.docx`. Rebuild after changing a source; a chart is a static image. Excel formulas are never executed. Only saved numeric formula results are eligible as comparisons, not primary inputs.
+
 ## Choose how you work
+
+For revisions, use [the separate revision review](docs/revision-review.md) via `scripts/review_revision.py` or the plugin's `review` command. It checks hash-bound drafts, saved Word tables and chart pictures, data-job dependencies, optional wording and edit scopes, and optional Word page evidence. The numbered private review directory is not a deliverable or an approval.
 
 One Markdown-to-Word engine, three delivery formats. Choose by workflow, not by branch or document type.
 
@@ -96,6 +103,14 @@ uv run docx-audit letter.docx
 ```
 
 The existing `uv run md_to_word.py ...` and `uv run ib-report ...` commands still work. Word is not required to generate DOCX; it is useful for reviewing pagination and updating fields. Files locked by Word are saved to a timestamp-suffixed path, reported in the log.
+
+## Pre-delivery review
+
+Use `uv run md-to-word draft.md --external` for a separate strict copy (default `draft-external.docx`; an occupied name is never replaced). The source and plugin render commands also accept `--external` in a fresh output directory. The DOCX omits term controls, value snapshots and stored check formulas and operands, even values never printed in the body. `--no-term-tags` and `layout: {term_tags: false}` also omit these properties but do not force strict mode or a separate filename. Only the tagged internal copy supports rechecking edited values.
+
+Keep `review.txt` and `result.json` internal. The runner's Korean `delivery_readiness` summary reports `hold`, `review_required` or `failed`, never approval. This is independent of `ok` and `status: final`. The portable converter shows the basic review in its completion log. Nothing automatically sanitises body text, hyperlinks or photo metadata; compare the source and inspect the actual pages before sharing.
+
+IB reports and memos no longer print an institution or byline from built-in placeholders. The report house file (`house:` under the input roots, or operator override `--house`) contains required plain text `disclaimer` and optional `cover_notice`, `approval`, `confidentiality` and `copyright` strings. Missing fields are omitted. Cover and notice-page switches still govern visibility. This is separate from the term-sheet house format. See [Korean examples](README.ko.md#ib-보고서용-기관-고지).
 
 ## Profiles
 
@@ -282,7 +297,7 @@ checks:
   - Brackets and the words 약, 총, 내외, 수준, 정도 are ignored.
 - Money and percentages are never mixed or rescaled.
 - By default the sides must agree within half of the display step of the left value, so a stated `12.66억원` agrees with any amount that rounds to it. Give an explicit `tolerance` to allow more.
-- A failing or unreadable check is a warning, and strict mode rejects it. The checks are stored in the DOCX (property `ibrep.checks`, with the generated values). `docx-audit` re-evaluates them with the current tagged values and reports failures under `terms.failed_checks`.
+- A failing or unreadable check is a warning, and strict mode rejects it. Only tagged internal DOCX files store the formula and generated inputs (`ibrep.checks`). `docx-audit` re-evaluates them with the current tagged values and reports failures under `terms.failed_checks`.
 
 A repayment schedule table can declare its columns so its arithmetic is checked:
 
@@ -631,7 +646,7 @@ Audit `warnings` distinguish Normal-style pagination constraints from structural
 
 The plugin runner's `result.json` also lists `unresolved_markers`: every `[확인 필요: …]`, `[… 확인]` and `○○` a reader sees in the rendered document (body, notes, headers and footers; not code, the table of contents or text inside pictures), with the heading before it and its context. A document with any is a draft with unresolved conditions; the list never changes `ok`. `abbreviation_reuse` lists a long name written again in a sentence after `(이하 “X”)` gave it a short name, and, for office letters, `office_notation` lists dates, times, amounts after `금` and `첨부:` lines that differ from the 「행정업무운영 편람」 notation, each with its expected form. They are points for the author to judge (an entry's expected form or short name can be wrong) and never change `ok` either; a check that fails is listed in `content_check_errors`.
 
-`table_totals` lists each row a table spec names in `total_rows` whose amount differs from the sum of the rows above it (`mismatch`, with the stated total, the sum, the rows added and the allowed difference), a cell with digits that cannot be added (`unreadable`) and a listed row that cannot be a sum (`not_a_sum`). `table_totals_checked` counts the total cells that were compared, so an empty list beside `0` means that nothing was checked. Only listed rows are read, never a row labelled `합계`. Rows in `subtotal_rows` are not added (unless no other row states an amount in that column), ratio columns and cells (`percent`, `bps`, `multiple`, `8.3%`) are skipped, and the sum may differ by one display step for each number added. A totals row that is not the plain sum of the rows above it (a profit line under costs written as positive numbers, an average) is listed as well, so each entry is a point to judge; the list never changes `ok`.
+`table_totals` reports mismatches, unreadable cells and non-sums in explicit `total_rows`, never inferred from labels. `table_totals_checked` counts compared cells, not rows. Subtotals are not counted twice and ratios are not added. `total_tolerance` supports `exact`, `rounded` (half the sum of all display steps including the total, default for `money`), `truncated` (towards zero), `legacy` (coarsest step per number added, default elsewhere), or a nonnegative absolute tolerance in base units. USD/US$/$ and KRW/₩ prefixes are accepted without currency conversion. Findings affect pre-delivery review but not `ok`, strict mode or the document.
 
 For a revision, give the runner the earlier render and, when some wording is fixed, a text file of it: `--previous-docx render-01/document.docx --locked-text locked.txt`. `text_changes` then lists where the shown text of the new document differs from the earlier one, by part and paragraph (`changed`, `added`, `removed`, with the paragraphs before and after and the last heading); formatting, pictures and the table of contents are not compared. `locked_text` lists the paragraphs of the text file (one a line, as Word shows them, at least 8 characters) that no shown paragraph holds, whitespace aside, each with the nearest paragraph. Each entry has a `status`: `not_requested`, `compared` or `checked`, or `failed` when its file could not be read, so an empty list is not mistaken for a clean comparison. Neither changes `ok`.
 

@@ -4,6 +4,37 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### 2026-12-20 — Decision memos and local distribution (R21–R26)
+
+- Added optional institution designs, decision blocks, paired table and chart layouts, and calculations for PF, securitization and acquisitions.
+- Added Korean offline review screens and Windows data and revision workflows. Word QA can export a PDF. `reviewed-copy` copies the inspected external pair without sending it. See [the walkthrough](docs/practical-report.md).
+
+### 2026-12-19 — Version review (R15–R20)
+
+- Added a separate source and plugin [revision review](docs/revision-review.md) for chart data, Word grids, input dependencies, edit scopes and versioned evidence. Existing documents and the runner's `text_changes` remain unchanged.
+- Added page signals to the Word QA manifest. Page flags prioritise inspection; they do not certify delivery.
+
+### 2026-12-19 — Data-backed IB memos (R8–R14)
+
+- Added an opt-in source and plugin workflow for three IB memo templates. The normal Markdown engine never opens a workbook. Explicit numeric cells and quoted values feed a common set of terms, checks and chart data.
+- Added source and workbook hashes, date and unit checks, independent comparison slots, and verification of the two generated paragraphs in the saved DOCX. See [the usage guide](docs/data-report.md).
+
+### 2026-12-19 — Pre-delivery safeguards (R1–R7)
+
+- Added strict `--external` copies, omitting stored formulas and inputs in all untagged documents. The regular CLI reserves a fresh name for external copies.
+- Removed implicit bank and byline text from assembled IB documents. Report `house` files support separate cover, disclosure and approval wording.
+- Added `total_tolerance` and handling of explicit USD and KRW amounts; `money` columns now default to per-cell rounding bounds. Unreadable amount totals are listed even beside a valid column.
+- Unresolved explicit footnotes stay literal outside strict mode; strict rejection remains in place.
+- Added `delivery_readiness` and Korean `review.txt` to the authoring runner, and a basic review to the portable converter. A successful conversion is not an approval.
+
+### 2026-12-19 — Pre-delivery safeguards (R1–R7)
+
+- Added strict `--external` copies, omitting stored formulas and inputs in all untagged documents. The regular CLI reserves a fresh name for external copies.
+- Removed implicit bank and byline text from assembled IB documents. Report `house` files support separate cover, disclosure and approval wording.
+- Added `total_tolerance` and handling of explicit USD and KRW amounts; `money` columns now default to per-cell rounding bounds. Unreadable amount totals are listed even beside a valid column.
+- Unresolved explicit footnotes stay literal outside strict mode; strict rejection remains in place.
+- Added `delivery_readiness` and Korean `review.txt` to the authoring runner, and a basic review to the portable converter. A successful conversion is not an approval.
+
 Whole-project audit of 2026-11-15: defects found by reading every module, each reproduced before it was fixed and each fix with a regression test. Nothing here changes a document that did not show the defect.
 
 ### Read first: what changes for existing documents

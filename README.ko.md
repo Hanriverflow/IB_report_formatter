@@ -4,7 +4,19 @@ IB 보고서와 회사 업무문서를 위한 **Markdown → 편집 가능한 Wo
 
 [구현계획](docs/implementation-plan-20260914.md) · [검증 결과](docs/verification-20260914.md) · [2026-11 검증 기록](docs/verification-20261110.md) · [예제 7종](samples/profiles) · [English / API 상세](README.md)
 
+## 원자료로 IB 검토 메모 작성
+
+소스판과 플러그인에서는 [회사채 차환·차입 부담·영업 실적 예시](docs/data-report.md)처럼 원자료 명세에서 요약·표·차트를 한 번에 만들 수 있습니다. Excel은 실행할 때 지정한 `.xlsx`의 명시된 숫자 셀만 읽고 수식을 실행하지 않습니다. 대조값과 계산 결과가 다르면 저장 전에 중단합니다.
+
+```powershell
+uv run python scripts/data_report.py samples/data/dcm.json --output-dir "$env:LOCALAPPDATA/IBReportFormatter/demo-dcm"
+```
+
+결과는 새 폴더의 `render/document.docx`입니다. 내부 근거 파일과 검토용 문서를 외부에 보내지 마세요. 원자료 변경 후에는 새 폴더에 다시 생성해야 합니다. Windows의 **원자료로 메모 작성**은 별도 명세에 지정한 Excel 숫자 셀을 읽고, **버전 비교**는 두 작업 폴더를 대조합니다. [기관 디자인·가상 거래 10건·한글 검토 화면·PDF 배포 절차](docs/practical-report.md)를 참고하세요.
+
 ## 어떤 방식으로 사용하시나요?
+
+이미 작성한 문서를 고쳤다면 [버전별 수정 검토](docs/revision-review.md)를 사용하세요. 소스판 `scripts/review_revision.py`와 플러그인 `review`가 표의 행·열·셀, 차트 원고 수치와 그림, 데이터 메모의 원자료 영향, 수정 허용 구역과 확정 문구를 대조합니다. Word 페이지 자동 점검은 별도의 QA 기록을 지정할 때만 수행합니다. 기존 문구 비교와 문서 생성 결과는 바꾸지 않습니다.
 
 같은 Markdown → Word 엔진을 **사용 방식에 따라** 선택합니다. 브랜치나 문서 종류별로 다른 제품이 아닙니다.
 
@@ -51,6 +63,24 @@ uv run docx-audit 공문.docx
 ```
 
 기존 `uv run md_to_word.py ...`, `uv run ib-report ...` 명령도 유지됩니다. 생성에는 Word 설치가 필요하지 않습니다. Word에서 파일을 열어 잠긴 경우 다른 이름으로 저장하고 실제 경로를 알립니다.
+
+## 제출 전 검토와 외부 송부본
+
+내부 검토본과 외부 사본을 다른 경로에 만드세요. 플러그인의 `render`에도 `--external`을 붙일 수 있습니다. 아래는 소스 프로젝트 예시입니다.
+
+```sh
+uv run python scripts/agent_render.py draft.md --output-dir review-01
+uv run python scripts/agent_render.py draft.md --external --output-dir outgoing-01
+uv run md-to-word draft.md --external
+```
+
+`md-to-word --external`은 엄격 검사 후 기본적으로 `draft-external.docx`를 만듭니다. 같은 이름이 있으면 새 이름을 예약합니다. 작성 실행기는 항상 새 폴더를 사용합니다. **`review.txt`와 `result.json`은 내부 검토용입니다. 폴더를 통째로 보내지 마세요.**
+
+- `ok`는 기존 변환·구조·기준값 검사 결과입니다. `delivery_readiness`의 `hold`는 제출 보류, `review_required`는 최종 검토 필요, `failed`는 처리 실패입니다. **자동 승인 상태는 없습니다.** `status: final`도 예외가 아닙니다.
+- 한국어 요약은 미확정 표시, 합계 오류·미검산, 확정 문구와 필수 항목 누락, 검사 실패, 초안, 등록번호 후보, 사진 위치정보와 로컬 링크 등을 표시합니다. 행 번호는 머리글을 제외한 본문 기준입니다. 지정하지 않은 검사나 0칸 검산을 통과로 해석하지 마세요. 기준값 대조는 `terms`만 비교하며 자유 본문이나 차트까지 검증하지 않습니다.
+- Windows 변환기는 ‘사본’에서 내부 검토본 또는 외부용 사본을 선택하며 기본 요약을 완료 로그에 보여 줍니다. 명령행 `--convert`는 `--external`을 지원하고 `--result-json`에 요약을 포함합니다. 이전본·확정 문구·필수 항목 파일을 지정하려면 작성 실행기를 쓰세요.
+- 외부용 DOCX는 `{{변수}}` 표시값과 `version`을 유지하고 조건 태그, 생성값 스냅숏, `ibrep.checks`의 계산식과 원가 등 비표시 입력값은 저장하지 않습니다. `--no-term-tags`와 `layout: {term_tags: false}`도 이 속성들을 제외하지만 엄격 모드나 파일명 분리는 강제하지 않습니다. Word 수정 후 조건 재검산은 태그가 있는 내부본에서 하세요.
+- 본문·그림·링크·사진 메타데이터는 자동 삭제하지 않습니다. 보류 사유를 해소하고 최종 Word의 모든 페이지와 송부 범위를 별도로 확인하세요. `--external`은 발송 명령이 아닙니다.
 
 ## 문서 프로파일
 
@@ -158,6 +188,22 @@ CLI에서는 `--profile`, `--theme`, `--strict`, `--no-cover`, `--no-toc`, `--no
 
 테마는 `default`, `mono`, 또는 [회사 테마 YAML](samples/profiles/company-theme.yaml)을 지원합니다. 설정 항목은 본문·제목·한글 글꼴, 본문 크기, 주색, 여백입니다. YAML 안의 테마 경로는 입력 MD 폴더 기준, CLI 경로는 실행 폴더 기준입니다. 임의의 회사 DOCX 양식을 자동 해석하는 기능은 아닙니다.
 
+### IB 보고서용 기관 고지
+
+`ib-report`·`ib-memo`에서 지정하지 않은 기관·작성자는 기본 기관명이나 담당 팀으로 채우지 않습니다. 기본 표지와 마지막 쪽은 특정 은행이나 승인 절차를 가정하지 않습니다. `house: report-house.yaml`(원고 폴더 또는 허용 폴더)이나 `--house 경로`(운영자 지정 우선)로 아래처럼 **해당 기관이 확정한 문구**를 제공하세요. 텀시트의 기관 파일과는 다른 형식입니다.
+
+```yaml
+cover_notice: 가상 거래 검토용 예시입니다.
+disclaimer: |
+  제시 조건은 협의 중입니다.
+  최종 조건은 별도 계약서로 확인하십시오.
+confidentiality: 지정된 검토자만 열람할 수 있습니다.
+approval: 가상 심사부서의 별도 검토가 필요합니다.
+copyright: 가상 자료 제작팀
+```
+
+`disclaimer`만 필수이며 나머지는 생략하면 표시하지 않습니다. 각 값은 비어 있지 않은 일반 텍스트입니다. 승인 여부를 추측하지 마세요. `--no-disclaimer`는 표지 고지와 마지막 쪽을 모두 끄며, 기본 `ib-memo`처럼 표지와 면책 쪽이 없는 양식에는 파일만 지정해도 고지가 추가되지 않습니다.
+
 ## 텀싯 (Term sheet)
 
 국내 구조화금융 조건서는 `profile: term-sheet`로 작성합니다. [가상 ABCP 예제](samples/profiles/term-sheet.md)와 [가상 기관 문구 파일](samples/profiles/term-sheet-house.yaml)을 참고하십시오.
@@ -259,7 +305,7 @@ checks:
   - 대괄호와 약·총·내외·수준·정도라는 말은 무시합니다.
 - 금액과 비율은 섞거나 환산하지 않습니다.
 - 기본 허용 오차는 좌변 값이 표시한 자릿수의 절반입니다. 그래서 `12.66억원`은 반올림해 그 값이 되는 금액과 일치로 봅니다. 더 넓게 허용하려면 `tolerance`를 줍니다.
-- 틀리거나 읽을 수 없는 식은 경고이며 strict에서 거부합니다. 식은 생성 시점 값과 함께 DOCX 속성 `ibrep.checks`에 저장합니다. `docx-audit`는 Word에서 수정한 현재 값으로 다시 계산해 `terms.failed_checks`에 보고합니다.
+- 틀리거나 읽을 수 없는 식은 경고이며 strict에서 거부합니다. 태그가 있는 내부본만 식과 생성 시점 값(산식에만 쓰는 값 포함)을 DOCX 속성 `ibrep.checks`에 저장합니다. `docx-audit`는 Word에서 수정한 현재 값으로 다시 계산해 `terms.failed_checks`에 보고합니다.
 
 상환스케줄 표는 열을 선언하면 산식을 검사합니다.
 
@@ -426,6 +472,26 @@ RGB/hex 쌍은 한쪽만 지정하면 함께 반영되며, 양쪽을 명시하�
 
 ## IB 금융표 고도화
 
+`total_rows`를 지정한 표는 `total_tolerance`로 허용오차를 선택할 수 있습니다.
+
+```yaml
+tables:
+  - type: financial
+    columns: [text, money, money]
+    total_rows: [3]
+    total_tolerance: exact
+```
+
+| 설정 | 합계 판정 |
+|---|---|
+| `exact` | 차이 0만 허용 |
+| `rounded` | 합계와 각 구성 금액의 마지막 표시 단위를 모두 더한 값의 절반까지 허용. `money` 열 기본값 |
+| `truncated` | 0 방향으로 버린 각 수의 부호에 맞춰 범위 판정. 경계는 제외 |
+| `legacy` | 가장 거친 표시 단위 × 구성 항목 수. 그 밖의 열 기본값 |
+| 음수가 아닌 유한 숫자 | 지정한 절대 차이까지 허용. `1억원`처럼 단위가 붙으면 원, 단위 없는 표는 표시 숫자, USD는 달러 기준 |
+
+선언한 합계에 `USD`, `US$`, `$`(미 달러로 간주), `KRW`, `₩` 접두어를 쓸 수 있습니다. 환산하거나 다른 통화를 암묵적으로 합치지 않습니다. 숫자가 있는 `money`·`number` 합계 칸도 읽지 못하면 검산 불가입니다. 명시한 `checks:`·`schedule`과 달리 `total_rows`의 합계 오류는 제출 보류 사유이며 변환 자체는 거부하지 않습니다.
+
 ```yaml
 tables:
   - type: financial
@@ -572,7 +638,7 @@ model = parse_markdown_file(
 
 플러그인 실행기의 `result.json`에는 `unresolved_markers`도 있습니다. 렌더한 문서에서 읽는 사람에게 보이는 `[확인 필요: …]`, `[… 확인]`, `○○`를 모두(본문, 각주, 머리글, 바닥글. 코드, 목차, 그림 속 글은 빼고) 앞의 제목과 앞뒤 글과 함께 나열합니다. 하나라도 있으면 미해결 조건이 남은 초안입니다. 이 목록은 `ok`를 바꾸지 않습니다. `abbreviation_reuse`는 `(이하 “X”)`로 줄임말을 정한 뒤 문장에서 긴 이름을 다시 쓴 곳을, 공문(`office-letter`)의 `office_notation`은 「행정업무운영 편람」 표기와 다른 날짜, 시간, `금` 뒤 금액, `첨부:` 줄을 바른 꼴과 함께 나열합니다. 작성자가 판단할 거리이며(항목의 바른 꼴이나 줄임말이 틀릴 수 있습니다), 역시 `ok`를 바꾸지 않습니다. 점검이 실패하면 `content_check_errors`에 남습니다.
 
-`table_totals`는 표 사양의 `total_rows`에 적은 행 가운데 금액이 위 행들의 합과 다른 곳(`mismatch`: 적힌 합계, 더한 값, 더한 행, 허용 폭), 숫자가 있지만 더할 수 없는 칸(`unreadable`), 합계가 될 수 없는 행(`not_a_sum`)을 나열합니다. `table_totals_checked`는 견준 합계 칸의 수입니다. 목록이 비었는데 이 값이 `0`이면 아무것도 검산하지 않은 것입니다. 적은 행만 읽고, `합계`라는 글자로 행을 찾지 않습니다. `subtotal_rows`의 행은 더하지 않고(그 열에 금액을 적은 다른 행이 없을 때만 더합니다), 비율 열과 비율 칸(`percent`, `bps`, `multiple`, `8.3%`)은 건너뛰며, 더한 숫자마다 표시 단위 하나만큼의 차이는 허용합니다. 위 행들을 그대로 더한 값이 아닌 합계 행(비용을 양수로 적은 표의 이익, 평균)도 나열되므로 항목마다 판단해야 합니다. 이 목록도 `ok`를 바꾸지 않습니다.
+`table_totals`는 `total_rows`에 적은 행에서 허용오차를 넘은 합계(`mismatch`), 숫자가 있지만 더할 수 없는 칸(`unreadable`), 합계가 될 수 없는 행(`not_a_sum`)을 나열합니다. `table_totals_checked`는 견준 합계 칸의 수입니다. 목록이 비었는데 이 값이 `0`이면 아무것도 검산하지 않은 것입니다. `합계`라는 글자로 행을 찾지 않습니다. `subtotal_rows`는 그 열에 금액을 적은 다른 행이 없을 때만 더합니다. 비율 열과 비율 칸(`percent`, `bps`, `multiple`, `8.3%`)은 건너뜁니다. 비용을 양수로 적은 표의 이익이나 평균은 단순 합계가 아니므로 항목마다 판단하세요. 이 목록도 `ok`를 바꾸지 않습니다.
 
 초안을 고쳐 다시 렌더할 때는 앞선 렌더와, 바뀌면 안 되는 문구가 있으면 그 글 파일을 함께 줍니다: `--previous-docx render-01/document.docx --locked-text locked.txt`. `text_changes`는 새 문서의 보이는 글이 앞선 문서와 다른 곳을 부분·문단 단위로 나열합니다(`changed`, `added`, `removed`와 전·후 문단, 앞의 제목). 서식, 그림, 목차는 견주지 않습니다. `locked_text`는 글 파일의 문단(한 줄에 하나, Word에 보이는 대로, 8자 이상) 가운데 문서의 어느 문단에도 그대로 들어 있지 않은 것을, 가장 가까운 문단과 함께 나열합니다. 빈칸 차이는 보지 않습니다. 두 항목에는 `status`가 있습니다. `not_requested`, `compared`(또는 `checked`), 파일을 읽지 못했을 때의 `failed`입니다. 그래서 빈 목록을 '다른 곳 없음'으로 잘못 읽지 않습니다. 둘 다 `ok`를 바꾸지 않습니다.
 
