@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory = $true)][string]$InputDirectory,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [int]$LongestEdge = 1754,
-    [int]$ExpectedPages = 0
+    [int]$ExpectedPages = 0,
+    [switch]$ExportPdf
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +44,43 @@ function Get-SharedFileHash([string]$Path) {
     finally {
         if ($null -ne $algorithm) { $algorithm.Dispose() }
         if ($null -ne $stream) { $stream.Dispose() }
+    }
+}
+
+function Get-PageSignals($Document, [int]$Start, [int]$End) {
+    # Word's main-story range: no footer page number and no text in the manifest.
+    $range = $Document.Range($Start, $End)
+    $text = [string]$range.Text
+    $plain = $text -replace '[\s\x00-\x1f]', ''
+    $first = $text -replace '^[\s\x00-\x1f]+', ''
+    $heading = $false
+    $endsTable = $false
+    # Field codes count in Range.End but not in Text.Length. Walk actual paragraphs.
+    for ($i = $range.Paragraphs.Count; $i -gt 0; $i--) {
+        $paragraph = $range.Paragraphs.Item($i)
+        $from = [Math]::Max($Start, [int]$paragraph.Range.Start)
+        $to = [Math]::Min($End, [int]$paragraph.Range.End)
+        if ($from -ge $to) { continue }
+        $tail = $Document.Range($from, $to)
+        $endsTable = $tail.Tables.Count -gt 0
+        if (-not $endsTable -and -not $tail.InlineShapes.Count -and
+            -not ([string]$tail.Text -replace '[\s\x00-\x1f]', '')) { continue }
+        $level = [int]$paragraph.OutlineLevel
+        $heading = $level -ge 1 -and $level -le 9
+        break
+    }
+    $split = $false
+    if ($range.Tables.Count -gt 0) {
+        $split = $range.Tables.Item(1).Range.Start -lt $Start
+    }
+    return @{
+        bodyCharacters = $plain.Length
+        inlineShapes = [int]$range.InlineShapes.Count
+        tables = [int]$range.Tables.Count
+        endsHeading = $heading
+        endsTable = $endsTable
+        continuesTable = $split
+        startsSource = $first -match '^(?:Source|\uCD9C\uCC98|\uC790\uB8CC)\s*[:\uFF1A]'
     }
 }
 
@@ -89,6 +127,20 @@ try {
             foreach ($footer in $section.Footers) { if ($footer.Exists) { $null = $footer.Range.Fields.Update() } }
         }
         Write-Output ('Fields updated: ' + $file.Name)
+        $pdfHash = $null
+        $resultHash = $null
+        if ($ExportPdf) {
+            $resultPath = Join-Path $inputRoot 'result.json'
+            if ($file.Name -eq 'document.docx' -and (Test-Path -LiteralPath $resultPath -PathType Leaf)) {
+                $resultHash = Get-SharedFileHash $resultPath
+            }
+            $pdfPath = Join-Path $outputRoot ($file.BaseName + '.pdf')
+            if (Test-Path -LiteralPath $pdfPath) { throw 'PDF candidate already exists.' }
+            # Export the whole document before selecting pages and entering the header view.
+            $doc.ExportAsFixedFormat2([string]$pdfPath, 17, $false, 0, 0, 1, 1, 0, $false)
+            $pdfHash = Get-SharedFileHash $pdfPath
+            Write-Output ('PDF candidate: ' + $file.Name)
+        }
         $pages = $doc.ActiveWindow.Panes.Item(1).Pages
         $pageCount = $pages.Count
         $pageFiles = @()
@@ -96,6 +148,10 @@ try {
             $stream = $source = $bitmap = $graphics = $null
             try {
                 $pageRange = $doc.GoTo(1, 1, $index)
+                $pageEnd = if ($index -lt $pageCount) {
+                    $doc.GoTo(1, 1, ($index + 1)).Start
+                } else { $doc.Content.End }
+                $signals = Get-PageSignals $doc $pageRange.Start $pageEnd
                 $pageRange.Select()
                 $doc.ActiveWindow.ScrollIntoView($pageRange, $true)
                 # Materialize repeated header artwork for this page before capture.
@@ -114,7 +170,7 @@ try {
                 $graphics.DrawImage($source, 0, 0, $width, $height)
                 $target = Join-Path $outputRoot ('{0}-page-{1:D3}.png' -f $file.BaseName, $index)
                 $bitmap.Save($target, [Drawing.Imaging.ImageFormat]::Png)
-                $pageFiles += @{ page = $index; path = $target; width = $width; height = $height; sha256 = (Get-SharedFileHash $target) }
+                $pageFiles += @{ page = $index; path = $target; width = $width; height = $height; sha256 = (Get-SharedFileHash $target); signals = $signals }
                 Write-Output ('Rendered: ' + [IO.Path]::GetFileName($target))
             }
             finally {
@@ -137,6 +193,8 @@ try {
             startedAtUtc = $startedAt; completedAtUtc = [DateTime]::UtcNow.ToString('o')
             pageCount = $pageCount; expectedPages = $ExpectedPages; pageCountMatches = $pageCountMatches
             pages = $pageFiles; visualReview = 'pending'
+            pdfSha256 = $pdfHash
+            resultSha256 = $resultHash
         }
         # Persist completed evidence even when a later document fails.
         ConvertTo-Json -InputObject @($results) -Depth 6 | Set-Content -LiteralPath (Join-Path $outputRoot 'manifest.json') -Encoding UTF8
