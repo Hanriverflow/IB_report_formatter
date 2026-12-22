@@ -83,7 +83,15 @@ def test_every_result_entry_the_skill_names_is_in_the_result(name: str, result: 
         assert f"`{entry}`" in text
         assert entry in result
     assert result["text_changes"]["status"] == "not_requested"
-    for word in ("`status: compared`", "`changes`", "`missing`", "`nearest`", "`too_short`"):
+    for word in (
+        "`status: compared`",
+        "`changes`",
+        "`missing`",
+        "`nearest`",
+        "`locked_part`",
+        "`shown_part`",
+        "`too_short`",
+    ):
         assert word in text
 
 

@@ -59,9 +59,12 @@ Changelog (identifier shapes, hangeul-gosu review H11, owner decision HD7):
       corporate registration number is not listed.
     - `mask_identifiers` masks those numbers wherever another list of the
       runner's result quotes the document (2026-12-10).
+    - A finding's context is cut from the paragraph with those numbers
+      already masked, so a cut inside a number shows no digit (2026-12-20).
 """
 
 import bisect
+import functools
 import itertools
 import re
 import unicodedata
@@ -335,6 +338,17 @@ def _run_properties(run: Any) -> tuple[bool, str | None]:
 
 
 def _context(text: str, start: int, end: int) -> str:
+    """A finding's context: its window, cut from the paragraph with its numbers masked.
+
+    The edge of a window can fall inside a registration number, and the piece
+    left has no shape that `mask_identifiers` could recognise afterwards. The
+    digits are therefore masked before the cut, each in its place
+    (`_listed_masked`), so that no cut can show one.
+    """
+    return _window(_listed_masked(text), start, end)
+
+
+def _window(text: str, start: int, end: int) -> str:
     """Up to 30 characters on each side of `text[start:end]`, with `…` where cut."""
     before = text[max(0, start - _CONTEXT_CHARS) : start]
     after = text[end : end + _CONTEXT_CHARS]
@@ -407,9 +421,9 @@ def unresolved_markers(doc: DocxDocument) -> list[Finding]:
         ),
         key=lambda item: (item[0], item[1]),
     )
-    # Header and footer markers listed so far, by part, marker and context: a
-    # set, so that a header of many markers is read in linear time.
-    repeated: set[tuple[str, str | None, str | None]] = set()
+    # Header and footer markers listed so far, by part, marker and context as
+    # shown: a set, so that a header of many markers is read in linear time.
+    repeated: set[tuple[str, str, str]] = set()
     for _, _, part in parts:
         root = getattr(part, "element", None)
         if root is None:
@@ -417,18 +431,19 @@ def unresolved_markers(doc: DocxDocument) -> list[Finding]:
             if root is None:
                 continue
         label = _MARKER_PARTS[part.content_type]
+        once = repeated if label in ("header", "footer") else None
         for _, text, code in _visible_paragraphs(root, code_font):
-            for marker in _markers_in(text, code, label, None):
-                if label in ("header", "footer"):
-                    key = (label, marker["marker"], marker["context"])
-                    if key in repeated:
-                        continue
-                    repeated.add(key)
-                found.append(marker)
+            found.extend(_markers_in(text, code, label, None, once))
     return found
 
 
-def _markers_in(text: str, code: list[bool], part: str, heading: str | None) -> list[Finding]:
+def _markers_in(
+    text: str,
+    code: list[bool],
+    part: str,
+    heading: str | None,
+    repeated: set[tuple[str, str, str]] | None = None,
+) -> list[Finding]:
     """The unresolved markers of one paragraph's visible text.
 
     Args:
@@ -436,6 +451,9 @@ def _markers_in(text: str, code: list[bool], part: str, heading: str | None) -> 
         code: One code flag per character of `text`.
         part: Where the paragraph stands (`body`, `footnotes`, `header`, ...).
         heading: The last heading before it in the main body, if any.
+        repeated: The markers listed so far that are listed once (those of
+            headers and footers), to which this paragraph's are added; None
+            where every marker is listed.
 
     Returns:
         One entry per marker whose first and last characters are not code.
@@ -447,6 +465,12 @@ def _markers_in(text: str, code: list[bool], part: str, heading: str | None) -> 
         start, end = match.span()
         if _touches_code(code, start, end):
             continue
+        if repeated is not None:
+            # Compared as shown: two numbers that differ are masked alike.
+            key = (part, text[start:end], _window(text, start, end))
+            if key in repeated:
+                continue
+            repeated.add(key)
         markers.append(
             {
                 "marker": text[start:end],
@@ -2086,7 +2110,7 @@ _MAX_REQUIRED = 500
 _SPACES_RE = re.compile(r"\s+")
 
 
-def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, Any]]:
+def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, Any, str]]:
     """Every part's shown paragraphs as the wording checks read them.
 
     Like `_shown_parts`, but code is not wording: code panels are not read and
@@ -2095,13 +2119,20 @@ def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, A
     whitespace are one space. A paragraph that shows no character is left
     out, and a header or footer paragraph is listed once for the same text.
 
+    A registration number partly in inline code leaves a piece of itself in
+    that text, with no shape to recognise. Each paragraph therefore comes
+    with the text to quote from: the same text, character for character,
+    with the digits masked that `identifier_shapes` masks in the paragraph
+    as shown, code included.
+
     Args:
         doc: Open document to read without modifying it.
 
     Returns:
         Per paragraph, in the order a reader meets them: its part (`body`,
         `footnotes`, `endnotes`, `header`, `footer`), the last body heading
-        up to it (None outside the body), its text and its element.
+        up to it (None outside the body), its text, its element and the text
+        to quote from.
     """
     code_font = _code_font(doc)
 
@@ -2115,16 +2146,21 @@ def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, A
             text = "".join(character for character in text if character not in _ZERO_WIDTH)
         return _SPACES_RE.sub(" ", text).strip()
 
+    def quotable(shown: str, text: str, code: list[bool]) -> str:
+        # A mask changes digits alone, so both texts are reworded alike.
+        masked = _listed_masked(text)
+        return shown if masked == text else wording(masked, code)
+
     styles = _StyleLookup(doc)
-    found: list[tuple[str, str | None, str, Any]] = []
+    found: list[tuple[str, str | None, str, Any, str]] = []
     heading: str | None = None
     for paragraph, text, code in _visible_paragraphs(doc.element.body, code_font):
         style = styles.paragraph_style(Paragraph(paragraph, doc))
         if style is not None and style.name.startswith("Heading "):
             heading = " ".join(text.replace(_OBJECT, "").split()) or heading
-        text = wording(text, code)
-        if text.replace(_OBJECT, "").strip():
-            found.append(("body", heading, text, paragraph))
+        shown = wording(text, code)
+        if shown.replace(_OBJECT, "").strip():
+            found.append(("body", heading, shown, paragraph, quotable(shown, text, code)))
     parts = sorted(
         (
             (list(_MARKER_PARTS).index(part.content_type), str(part.partname), part)
@@ -2142,14 +2178,14 @@ def _wording_paragraphs(doc: DocxDocument) -> list[tuple[str, str | None, str, A
                 continue
         label = _MARKER_PARTS[part.content_type]
         for paragraph, text, code in _visible_paragraphs(root, code_font):
-            text = wording(text, code)
-            if not text.replace(_OBJECT, "").strip():
+            shown = wording(text, code)
+            if not shown.replace(_OBJECT, "").strip():
                 continue
             if label in ("header", "footer"):
-                if (label, text) in repeated:
+                if (label, shown) in repeated:
                     continue
-                repeated.add((label, text))
-            found.append((label, None, text, paragraph))
+                repeated.add((label, shown))
+            found.append((label, None, shown, paragraph, quotable(shown, text, code)))
     return found
 
 
@@ -2211,7 +2247,10 @@ def term_variants(doc: DocxDocument, groups: Any) -> tuple[list[dict[str, Any]],
     declared = {
         name: _expressions(value, f"term_groups[{name!r}]", 2) for name, value in groups.items()
     }
-    paragraphs = [(label, heading, text) for label, heading, text, _ in _wording_paragraphs(doc)]
+    paragraphs = [
+        (label, heading, text, quotable)
+        for label, heading, text, _, quotable in _wording_paragraphs(doc)
+    ]
     found: list[dict[str, Any]] = []
     for name, expressions in declared.items():
         # Longest first: Python tries alternatives in order at each place.
@@ -2219,7 +2258,7 @@ def term_variants(doc: DocxDocument, groups: Any) -> tuple[list[dict[str, Any]],
             "|".join(re.escape(item) for item in sorted(expressions, key=len, reverse=True))
         )
         used: dict[str, dict[str, Any]] = {}
-        for label, heading, text in paragraphs:
+        for label, heading, text, quotable in paragraphs:
             for match in pattern.finditer(text):
                 entry = used.get(match.group())
                 if entry is None:
@@ -2228,7 +2267,7 @@ def term_variants(doc: DocxDocument, groups: Any) -> tuple[list[dict[str, Any]],
                         "count": 1,
                         "part": label,
                         "heading": heading,
-                        "context": _context(text, match.start(), match.end()),
+                        "context": _context(quotable, match.start(), match.end()),
                     }
                 else:
                     entry["count"] += 1
@@ -2279,7 +2318,7 @@ def required_items(doc: DocxDocument, required: Any) -> tuple[list[dict[str, Any
         else:
             raise ValueError(f"{what} must be an expression or an object with name and any")
     # A line break cannot be in a squeezed paragraph: no match runs across two.
-    joined = "\n".join(_squeezed(text) for _, _, text, _ in _wording_paragraphs(doc))
+    joined = "\n".join(_squeezed(text) for _, _, text, _, _ in _wording_paragraphs(doc))
     found = [
         {"name": name, "any": expressions}
         for name, expressions in items
@@ -2404,9 +2443,12 @@ def fonts_used(doc: DocxDocument) -> list[dict[str, Any]]:
 # IDENTIFIER SHAPES (H11)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# Six digits and seven, joined by a hyphen or dash, spaces or nothing, and
-# not part of a longer run of digits. Any script's digits are read.
-_REGISTRATION_RE = re.compile(r"(?<![\d-])(\d{6})(?: ?[-‐‑–−] ?| ?)(\d{7})(?![\d-])")
+# Six digits and seven, joined by a hyphen or dash (the full-width hyphen
+# too), spaces or nothing, and not part of a longer run of digits. A
+# no-break space is a space. Any script's digits are read.
+_REGISTRATION_RE = re.compile(
+    r"(?<![\d-])(\d{6})(?:[ \u00a0]?[-‐‑–−－][ \u00a0]?|[ \u00a0]?)(\d{7})(?![\d-])"
+)
 _RESIDENT_WEIGHTS = (2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5)
 _CORPORATE_WEIGHTS = (1, 2) * 6
 # Seventh digit to the century of birth: 1, 2, 5, 6 for the 1900s and 3, 4,
@@ -2434,17 +2476,19 @@ def identifier_shapes(doc: DocxDocument) -> list[dict[str, Any]]:
     e-mail addresses, bank accounts and postal addresses stand in letters
     and term sheets by right and are not listed. Every part's shown text is
     read, code included (`_shown_parts`). A number is six digits and seven,
-    joined by a hyphen, a space or nothing, whose first six are a date, whose
-    seventh digit is 1 to 8 and whose last is the check digit of a resident
+    joined by a hyphen or dash (the full-width hyphen too), a space (a
+    no-break space too) or nothing, whose first six are a date, whose seventh
+    digit is 1 to 8 and whose last is the check digit of a resident
     registration number (1 to 4) or of a foreigner registration number (5 to
     8). A number of a birth from October 2020 on is listed without that
     test: those numbers have no check digit. A number that fails the test
     and has the check digit of a corporate registration number is that, and
     is not listed; one that passes both is listed with `also_corporate`.
 
-    The list never repeats a number: `masked` and `context` keep its first
-    two digits and its shape. The other lists quote the document as well;
-    the runner passes them through `mask_identifiers` before it reports.
+    The list never repeats a number: `masked`, `context` and `heading` keep
+    its first two digits and its shape. The other lists quote the document
+    as well; the runner passes them through `mask_identifiers` before it
+    reports.
 
     Args:
         doc: Open document to read without modifying it.
@@ -2474,7 +2518,7 @@ def identifier_shapes(doc: DocxDocument) -> list[dict[str, Any]]:
                         "check": check,
                         "also_corporate": corporate,
                         "part": label,
-                        "heading": heading,
+                        "heading": heading and _listed_masked(heading),
                         "context": _context(shown, match.start(), match.end()),
                     }
                 )
@@ -2488,12 +2532,14 @@ def mask_identifiers(value: Any) -> Any:
     paragraph, the paragraph nearest to locked wording), so a number
     `identifier_shapes` lists would be repeated there in full. Every string
     of the value, at any depth, has the numbers that check lists masked as
-    that check masks them; a number it does not list stays as written.
+    that check masks them, read through a note mark or a zero-width character
+    as it reads them; a number it does not list stays as written.
     Comparisons are made before this, on the text as shown. A change's
-    `changed_from` and `changed_to` are worked out again from the masked
+    `changed_from` and `changed_to`, and a missing locked paragraph's
+    `locked_part` and `shown_part`, are worked out again from the masked
     paragraphs when masking altered them, since the piece that differs can
-    be the digits of a number with no shape left to recognise; a change that
-    lies inside a masked number leaves both empty.
+    be the digits of a number with no shape left to recognise; a difference
+    that lies inside a masked number leaves both empty.
 
     Args:
         value: A list, a mapping, a string or any other JSON value.
@@ -2502,7 +2548,7 @@ def mask_identifiers(value: Any) -> Any:
         The value with its strings masked; keys and other values as given.
     """
     if isinstance(value, str):
-        return _REGISTRATION_RE.sub(_masked_if_listed, value)
+        return _listed_masked(value)
     if isinstance(value, dict):
         masked = {key: mask_identifiers(item) for key, item in value.items()}
         if "changed_from" in value and any(
@@ -2510,10 +2556,40 @@ def mask_identifiers(value: Any) -> Any:
         ):
             before, after = masked["before"], masked["after"]
             masked["changed_from"], masked["changed_to"] = _differing_middle(before[0], after[0])
+        if "locked_part" in value and any(
+            masked.get(side) != value.get(side) for side in ("text", "nearest")
+        ):
+            masked["locked_part"], masked["shown_part"] = _differing_middle(
+                _squeezed(_plain_text(masked["text"])), _squeezed(masked["nearest"]["text"])
+            )
         return masked
     if isinstance(value, list):
         return [mask_identifiers(item) for item in value]
     return value
+
+
+# A paragraph is quoted once for each of its findings, one after the other.
+@functools.lru_cache(maxsize=1)
+def _listed_masked(text: str) -> str:
+    """A text with the numbers `identifier_shapes` lists masked, each character in its place.
+
+    A number is read as that check reads it: through note marks and pictures
+    (U+FFFC) and the characters Word shows as nothing, which stay where they
+    stand. Every digit past a number's first two becomes `*`, so that a piece
+    cut from the result holds none of them.
+    """
+    if _OBJECT not in text and _ZERO_WIDTH.isdisjoint(text):
+        return _REGISTRATION_RE.sub(_masked_if_listed, text)
+    kept = [
+        index
+        for index, character in enumerate(text)
+        if character != _OBJECT and character not in _ZERO_WIDTH
+    ]
+    masked = _REGISTRATION_RE.sub(_masked_if_listed, "".join(text[index] for index in kept))
+    characters = list(text)
+    for index, character in zip(kept, masked, strict=True):
+        characters[index] = character
+    return "".join(characters)
 
 
 def _masked_if_listed(number: re.Match[str]) -> str:

@@ -2126,24 +2126,35 @@ def _read_with_encoding(file_path: str, limits: InputLimits = DEFAULT_LIMITS) ->
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-def _decode_bytes(raw_bytes: bytes, label: str = "<stream>") -> str:
-    """Prefer deterministic UTF-8/Korean decoding, then optional detection."""
+def _decode_bytes(raw_bytes: bytes, label: str = "<stream>", *, detect: bool = True) -> str:
+    """Prefer deterministic UTF-8/Korean decoding, then optional detection.
+
+    Args:
+        raw_bytes: The bytes to decode.
+        label: The input's name for the error message.
+        detect: Ask the optional charset-normalizer when the three encodings
+            fail. False keeps the result the same whether it is installed.
+
+    Returns:
+        The decoded text.
+    """
     for encoding in ("utf-8-sig", "euc-kr", "cp949"):
         try:
             return raw_bytes.decode(encoding)
         except UnicodeDecodeError:
             continue
-    try:
-        from charset_normalizer import from_bytes
+    if detect:
+        try:
+            from charset_normalizer import from_bytes
 
-        result = from_bytes(raw_bytes).best()
-        if result and result.encoding:
-            logger.debug("Encoding detected by charset_normalizer: %s", result.encoding)
-            return str(result)
-    except ImportError:
-        pass
-    except Exception as exc:
-        logger.debug("Encoding detector failed: %s", exc)
+            result = from_bytes(raw_bytes).best()
+            if result and result.encoding:
+                logger.debug("Encoding detected by charset_normalizer: %s", result.encoding)
+                return str(result)
+        except ImportError:
+            pass
+        except Exception as exc:
+            logger.debug("Encoding detector failed: %s", exc)
     raise UnicodeDecodeError(
         "multiple", raw_bytes, 0, min(1, len(raw_bytes)), f"Failed to decode {label}"
     )

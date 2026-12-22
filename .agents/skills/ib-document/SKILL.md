@@ -64,7 +64,7 @@ uv run python scripts/agent_render.py /absolute/job/draft-02.md --output-dir /ab
 ```
 
 4. Read `text_changes`. `status: compared` with an empty `changes` list means the shown text is the same; any other status means nothing was compared, so say that. Every entry of `changes` must be something the user asked for. Undo any other entry in the draft and render again (this counts toward the repair allowance), or, when it necessarily follows from the request (a renumbered heading, a total), report it as a consequence. Only text is compared: report changes to formatting, pictures or tables' shape yourself.
-5. Read `locked_text`. A `missing` finding is locked wording that changed or is absent; its `nearest` paragraph shows where. Restore it unless the user asked for that change. `too_short` lines were not checked.
+5. Read `locked_text`. A `missing` finding is locked wording that changed or is absent; its `nearest` paragraph shows where, and `locked_part` and `shown_part` what the two do not share. Restore it unless the user asked for that change. `too_short` lines were not checked.
 
 ### Additional version review
 
