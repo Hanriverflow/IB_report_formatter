@@ -1,4 +1,13 @@
-"""Font styling for rendered runs and font choice for rasterized text."""
+"""Font styling for rendered runs and font choice for rasterized text.
+
+Changelog (font slots, 2026-12-20):
+    - FIXED: `apply_run_style` wrote its Latin font into the East Asian slot,
+      so Hangul beside Arial or Calibri was drawn in whatever the reader's
+      Word substituted (Batang on a Mac). The slot now names the style's
+      Korean font, or the cover or contents font where the caller says so.
+    - NEW: `name_default_fonts` names the style's fonts in the document
+      defaults, so no slot of any run falls through to the template theme.
+"""
 
 import logging
 
@@ -19,8 +28,32 @@ class FontStyler:
     """Handles font styling including East Asian fonts"""
 
     @staticmethod
+    def name_default_fonts(doc) -> None:
+        """Name the style's fonts in the document defaults, with no theme reference.
+
+        A run or style that names only some slots takes the others from here.
+        Left to the template's theme they were Cambria and, for Hangul, a face
+        Word picks by the theme's `ja-JP` language.
+
+        Args:
+            doc: Document made from python-docx's template, which holds the defaults.
+        """
+        fonts = doc.styles.element.xpath("w:docDefaults/w:rPrDefault/w:rPr")[0].get_or_add_rFonts()
+        fonts.attrib.clear()
+        for slot in ("ascii", "hAnsi", "cs"):
+            fonts.set(qn("w:" + slot), STYLE.BODY_FONT)
+        fonts.set(qn("w:eastAsia"), STYLE.KOREAN_FONT)
+
+    @staticmethod
     def set_east_asian_font(element, font_name: str | None = None):
-        """Set East Asian font (for Korean text) on a style or run element"""
+        """Name a Korean font in the East Asian slot of a style or run.
+
+        Args:
+            element: Style or run.
+            font_name: The style's cover or contents font, where the caller sets
+                it in every slot; the style's Korean font otherwise. Never a
+                Latin font: it has no Hangul, so Word draws another font.
+        """
         resolved_font = font_name or FontPolicy.resolve_korean_font()
         elm = element._element
         rPr = elm.get_or_add_rPr()
@@ -35,6 +68,8 @@ class FontStyler:
         ):
             if rPr.rFonts.get(qn("w:" + explicit)):
                 rPr.rFonts.attrib.pop(qn("w:" + theme), None)
+        # The complex-script slot is never named here; it falls to the document defaults.
+        rPr.rFonts.attrib.pop(qn("w:cstheme"), None)
 
     @staticmethod
     def apply_run_style(
@@ -45,10 +80,16 @@ class FontStyler:
         italic: bool | None = None,
         color: RGBColor | None = None,
         superscript: bool | None = None,
+        korean_font: str | None = None,
     ):
-        """Apply styling to a run"""
-        if font_name:
-            run.font.name = font_name
+        """Apply styling to a run.
+
+        Args:
+            font_name: Latin font; Hangul beside it is in the style's Korean font.
+            korean_font: The style's cover or contents font, for every slot.
+        """
+        if korean_font or font_name:
+            run.font.name = korean_font or font_name
         if font_size:
             run.font.size = font_size
         if bold is not None:
@@ -59,7 +100,7 @@ class FontStyler:
             run.font.color.rgb = color
         if superscript is not None:
             run.font.superscript = superscript
-        FontStyler.set_east_asian_font(run, font_name=font_name)
+        FontStyler.set_east_asian_font(run, font_name=korean_font)
 
 
 class FontPolicy:

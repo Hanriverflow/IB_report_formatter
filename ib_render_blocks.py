@@ -84,7 +84,7 @@ class TOCRenderer:
         for run in paragraph.runs:
             FontStyler.apply_run_style(
                 run,
-                font_name=STYLE.TOC_FONT,
+                korean_font=STYLE.TOC_FONT,
                 font_size=STYLE.H1_SIZE,
                 bold=True,
                 color=STYLE.NAVY,
@@ -144,7 +144,7 @@ class TOCRenderer:
             run = paragraph.add_run(text)
             FontStyler.apply_run_style(
                 run,
-                font_name=STYLE.TOC_FONT,
+                korean_font=STYLE.TOC_FONT,
                 font_size=STYLE.BODY_SIZE
                 if level == 1
                 else (Pt(10) if level == 2 else STYLE.SMALL_SIZE),

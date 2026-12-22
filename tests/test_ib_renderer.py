@@ -1183,10 +1183,11 @@ class TestTOCPreviewRendering:
         doc = Document()
         DocumentStyler(doc).create_styles()
 
-        assert doc.styles["TOC 1"].font.name == STYLE.TOC_FONT
-        assert doc.styles["TOC 2"].font.name == STYLE.TOC_FONT
-        assert doc.styles["TOC 3"].font.name == STYLE.TOC_FONT
-        assert doc.styles["TOC 4"].font.name == STYLE.TOC_FONT
+        # Word's own names: it writes updated entries in "toc 1", never a custom "TOC 1".
+        assert doc.styles["toc 1"].font.name == STYLE.TOC_FONT
+        assert doc.styles["toc 2"].font.name == STYLE.TOC_FONT
+        assert doc.styles["toc 3"].font.name == STYLE.TOC_FONT
+        assert doc.styles["toc 4"].font.name == STYLE.TOC_FONT
 
     def test_code_block_renders_as_shaded_monospace_block(self):
         from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT

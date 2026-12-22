@@ -689,6 +689,14 @@ powershell.exe -NoProfile -File scripts/word_visual_qa.ps1 -InputDirectory .dryf
 
 The local QA script opens source DOCX files read-only, updates fields in QA copies, warms Word's page cache, and writes page PNGs plus `manifest.json`. It does not change the default printer or add-in settings. Output directories **must be new or empty**; existing evidence is never overwritten. Optional `-ExpectedPages 2` requires every input to have two pages (omit for mixed page counts). A mismatch or source change produces a nonzero exit after recording the completed evidence.
 
+On macOS with Microsoft Word installed, `scripts/word_visual_qa_mac.py` exports each document to PDF instead of page PNGs:
+
+```sh
+uv run python scripts/word_visual_qa_mac.py .dryforge/qa/docx .dryforge/qa/pages-mac
+```
+
+Word opens a copy of each DOCX as a recipient would and does not update fields first; on export Word for Mac refreshes the table of contents itself. The manifest records the Word version, source and PDF SHA-256 hashes, the PDF's page count (`pageCount`), the count Word reported before that refresh (`pageCountInWord`) and `visualReview: pending`. A failure, a page mismatch or a source change gives a nonzero exit after the completed evidence is recorded. The first run asks macOS for permission to control Word.
+
 The manifest is always an array and records Word version/build, timestamps, source/updated-DOCX/PNG SHA-256 hashes, actual/expected page counts, and `visualReview: pending`. A successful render does not mark visual review complete: inspect every PNG and record observations separately against the manifest hash. This is not unattended Office hosting or PDF delivery. See the [September 15 Word QA record](docs/verification-20260915.md).
 
 On Windows, pass Korean paths in quotes using the literal filesystem spelling. Markdown-escaped paths such as `file\_draft.md` are not the same as `file_draft.md`; do not blindly remove backslashes, since `_draft.md` could be a real child path. Resolve the actual file first; input/output paths are not guessed or rewritten by the CLI.
