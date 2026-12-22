@@ -7,6 +7,10 @@ Changelog (charts, E10):
     - `chart_style`: classic charts as before; standard charts with their
       title and subtitle above and note and source below as Word paragraphs.
 
+Changelog (ordinary Markdown in a report):
+    - A declared `{{key}}` in a drawn chart's title, subtitle, note or source
+      is reported: term values are not applied there.
+
 Changelog (alt text):
     - An inserted author image without a description adds a rendering warning
       (`IBDocumentRenderer.warnings`) that never rejects; the document is unchanged.
@@ -649,6 +653,7 @@ class ChartRenderer:
         ):
             if text:
                 TextParser.check_text(text, place, markdown=False)
+                TextParser.check_terms(text, place)
 
     def _render_standard(
         self, chart: Chart, width: float, caption_prefix: Sequence[TextRun] = ()

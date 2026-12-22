@@ -119,10 +119,17 @@ def _report(numbers: CaptionNumbers, message: str) -> None:
         logger.warning("%s", message)
 
 
-def reference_scope(numbers: CaptionNumbers) -> ReferenceScope:
-    """The reference scope of a render: its numbered IDs and diagnostic sink."""
+def reference_scope(numbers: CaptionNumbers, terms: object = None) -> ReferenceScope:
+    """The reference scope of a render: its numbered IDs and diagnostic sink.
+
+    Args:
+        numbers: The render's caption numbers.
+        terms: The document's `terms` mapping, when it declares one.
+    """
     return ReferenceScope(
-        targets=frozenset(numbers.by_id), report=lambda message: _report(numbers, message)
+        targets=frozenset(numbers.by_id),
+        report=lambda message: _report(numbers, message),
+        terms=frozenset(str(key) for key in terms) if isinstance(terms, dict) else frozenset(),
     )
 
 

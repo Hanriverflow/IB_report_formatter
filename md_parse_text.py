@@ -16,6 +16,10 @@ Changelog (captions):
       reported (never split); the `tbl-`/`fig-` prefix is matched in any case
       so that capitals are reported by the ID check.
 
+Changelog (ordinary Markdown in a report):
+    - NEW: `check_terms` reports a declared `{{key}}` in text a render shows
+      without term values (`ReferenceScope.terms`).
+
 Changelog (converted input):
     - A balanced pair of HTML `<sup>`/`<sub>` tags without attributes becomes
       superscript or subscript runs; every other script tag stays text.
@@ -85,6 +89,8 @@ class ReferenceScope:
         escaped_at: A character that stands for an escaped `@` in the text
             being judged; it is counted like `@` and is never a reference. It
             does not otherwise occur in that text.
+        terms: The term keys the document declares (a render's scope only);
+            `TextParser.check_terms` reports them where values are not applied.
     """
 
     targets: frozenset[str] = frozenset()
@@ -93,6 +99,7 @@ class ReferenceScope:
     allowed: frozenset[int] | None = None
     kept: Callable[[int], None] | None = None
     escaped_at: str = ""
+    terms: frozenset[str] = frozenset()
 
 
 _REFERENCE_SCOPE: ContextVar[ReferenceScope | None] = ContextVar("ib_reference_scope", default=None)
@@ -904,6 +911,39 @@ class TextParser:
                 cls.parse_runs(text)
             else:
                 cls._read_references([TextRun(text=text)], dollars=True)
+
+    @classmethod
+    def check_terms(cls, text: str, place: str, markdown: bool = False) -> None:
+        """Report the declared `{{key}}` references in text shown without term values.
+
+        Term values are inserted where the parser reads the body, the title,
+        subtitle and date and a table's texts. Any other text a document shows
+        prints a reference as written. Inside a render whose document declares
+        the key that is reported, and strict mode rejects; an undeclared key
+        stays silent, as it is in such text of a document without `terms:`.
+
+        Args:
+            text: The text as it is shown.
+            place: Where it is shown, for the diagnostic.
+            markdown: Read `text` as inline Markdown, where code, escapes,
+                math and link destinations hold no reference; otherwise as
+                the plain text it is shown as.
+        """
+        scope = _REFERENCE_SCOPE.get()
+        if scope is None or scope.report is None or not scope.terms or "{{" not in text:
+            return
+        if markdown:
+            tokens: TokenMap = {}
+            cls.tokenize_terms(text, TermResolver(dict.fromkeys(scope.terms, "")), tokens)
+            keys = [key for key, _ in tokens.values()]
+        else:
+            keys = [match.group(1).strip() for match in TERM_REFERENCE_RE.finditer(text)]
+        for key in dict.fromkeys(keys):
+            if key in scope.terms:
+                scope.report(
+                    f"Term reference {{{{{key}}}}} in the {place} is shown as written: "
+                    "term values are not applied there"
+                )
 
     @classmethod
     def escaped_ats(cls, text: str) -> tuple[int, ...]:

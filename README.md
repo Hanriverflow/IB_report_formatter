@@ -124,7 +124,7 @@ IB reports and memos no longer print an institution or byline from built-in plac
 | `meeting-minutes` | Title, time, place, attendees, author, body | A4 |
 | `term-sheet` | Deal opening, house boilerplate, merged term tables, confirmation box | A4 |
 
-Profile defaults do not supply factual document content. The four general profiles do not infer financial tables or turn short numbered items into headings. They use neutral styling and editable Word multilevel numbering (decimal → Korean 가나다 → parenthesized decimal). Nest lists using four spaces per level. Legacy IB list behaviour is retained.
+Profile defaults do not supply factual document content. The four general profiles do not infer financial tables or turn short numbered items into headings. They use neutral styling and editable Word multilevel numbering (decimal → Korean 가나다 → parenthesized decimal). Nest lists using four spaces per level. Legacy IB list behaviour is retained: in the IB profiles a lone short numbered line such as `1. 개요` is a heading, while numbered lines that stand together without a blank line between, or are indented, are list items.
 
 ## Frontmatter
 
@@ -272,7 +272,7 @@ terms:
 ```
 
 - Keys start with a lowercase letter and use lowercase letters, digits and underscores (at most 40 characters). Values must be single-line strings; quote anything YAML would read as a number (`1.10` would otherwise become `1.1`).
-- References are substituted in the title, subtitle and date, headings, paragraphs, lists, table cells and blockquotes. Table captions, units, sources and as-of dates receive plain, untagged text. Inline code, code blocks, math and link destinations are never substituted. `\{{` stays literal.
+- References are substituted in the title, subtitle and date, headings, paragraphs, lists, table cells and blockquotes. Table captions, units, sources and as-of dates receive plain, untagged text. Inline code, code blocks, math and link destinations are never substituted. `\{{` stays literal. Other frontmatter values (`subject_company`, `recipient`, …) and a chart's title, subtitle, note and source are not substituted either: a reference to a defined key there is reported and strict mode rejects it, so write the value itself.
 - Values are inserted exactly as written: they are not parsed as Markdown and table number formatting does not apply. Surrounding bold/italic is inherited.
 - An undefined key is left as `{{key}}` with a warning, and strict mode rejects it. Without `terms:`, `{{…}}` is ordinary text; `terms: {}` turns the feature on and checks every reference.
 - Each substituted value is wrapped in a Word content control tagged `ibrep:term:<key>`, and the generated value is recorded in the custom document property `ibrep.term.<key>`. For a clean copy without controls, use `--no-term-tags` or `layout: {term_tags: false}`.
@@ -597,6 +597,7 @@ The plugin runner and portable converter always use strict mode and provide **no
 
 - Headings, paragraphs, emphasis, pipe tables, lists, blockquotes/callouts, local/base64 images, code blocks and existing diagram/LaTeX rendering.
 - Bullet markers are `-`, `*` and `+`. Headings go from `#` to `######`; levels 5 and 6 use the level 4 style. A closed code fence keeps its text exactly, including blank lines at its end.
+- Inside a callout (`> …`) a bare `>` line is a line break in the same box, and a quote line that starts a list item (`> - item`, `> 1. item`) starts on its own line with its marker as written. A line with its own label (`> [주의] …`) after a bare `>` starts a new callout.
 - A backslash escapes any ASCII punctuation character (`\#`, `\%`, `\*`, `\<`). Code, link destinations and text between dollar signs (`$5\%$`) keep their backslashes.
 - Emphasis follows CommonMark's flanking rule: `2 * 3 * 4` and a note marker followed by a space (`* 주요 매출처`) stay literal.
 - Converter-style `<sup>…</sup>` and `<sub>…</sub>` in text, headings, lists and pipe-table cells become superscript or subscript (`CO<sub>2</sub>`, `**1.5<sup>%</sup>**`); the text inside keeps its emphasis. Only a balanced pair without attributes counts: an unclosed, unpaired, mismatched, nested or empty tag, one with attributes or spaces, an escaped `\<sup>` and tags in code or link destinations stay text as written.

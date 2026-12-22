@@ -17,6 +17,11 @@ Changelog (captions):
     - Fifth check: `letter.appendix_label` and the cover's `report_type` are
       checked too.
 
+Changelog (ordinary Markdown in a report):
+    - A declared `{{key}}` in a frontmatter value this render shows, other
+      than the title, subtitle and date, is reported: term values are not
+      applied there.
+
 Changelog (property-test regressions):
     - Heading bold-marker removal skips code spans and escaped characters, and
       escapes are resolved once; other headings render as before.
@@ -928,7 +933,9 @@ class IBDocumentRenderer:
             collect_script_runs(),
             TextRenderer.footnote_scope(model.footnotes, self.errors),
             use_caption_numbers(self._caption_numbers(model)) as caption_numbers,
-            TextParser.reference_scope(reference_scope(caption_numbers)),
+            TextParser.reference_scope(
+                reference_scope(caption_numbers, model.metadata.extra.get("terms"))
+            ),
         ):
             self._check_metadata_references(
                 model.metadata,
@@ -1354,6 +1361,7 @@ class IBDocumentRenderer:
                     )
                 elif isinstance(text, str) and key != "date":
                     TextParser.check_text(text, f"frontmatter {key}", markdown=False)
+                    TextParser.check_terms(text, f"frontmatter {key}")
         if not parsed:
             # A model built without the parser: its title, subtitle and date as they stand.
             date = extra.get("date") if profile != "plain" else None
@@ -1371,10 +1379,12 @@ class IBDocumentRenderer:
                 ("disclaimer", texts.disclaimer),
             ):
                 TextParser.check_text(text, f"term-sheet {place}")
+                TextParser.check_terms(text, f"term-sheet {place}", markdown=True)
             if confidential:
                 TextParser.check_text(
                     texts.confidential_label, "term-sheet confidential_label", markdown=False
                 )
+                TextParser.check_terms(texts.confidential_label, "term-sheet confidential_label")
 
     @staticmethod
     def _check_unparsed_texts(model: DocumentModel) -> None:
@@ -1482,6 +1492,8 @@ class IBDocumentRenderer:
             texts = self.term_sheet_texts
             confirmation = texts.confirmation if self._term_sheet and texts is not None else None
             if confirmation is not None and confirmation_has_text(confirmation):
+                for text in (confirmation.intro, *confirmation.items, confirmation.signature):
+                    TextParser.check_terms(text, "term-sheet confirmation", markdown=True)
                 render_confirmation(self.doc, confirmation, TextRenderer.render_runs)
             else:
                 # Plan §2-9: without wording, keep the fence losslessly and report it.
