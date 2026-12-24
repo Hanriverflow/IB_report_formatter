@@ -1,0 +1,23 @@
+# Letters, document properties and page layout
+
+Read before you change office letters, headers, properties, footnotes, page breaks or keep-with-next.
+
+## Properties and watermark
+
+- Frontmatter `version` becomes the custom property `Version`, shown by a `DOCPROPERTY Version` field whose stored result is the version text: after the company in the header (not in office letters) and in the term-sheet footer. Never write the field without the property; Word prints an error for a missing one. `version` keeps the existing metadata display coercion (numbers render as YAML read them).
+- `status: draft` adds Word's own VML text watermark (ids `PowerPlusWaterMarkObject…`, which Word's Remove Watermark recognises) to every header part of every section, after all headers exist; Word's gallery alone would mark only one header. `final` or no status adds nothing; any other value is rejected in both modes.
+- The renderer writes the document's own core properties: title (not a profile's stand-in title), empty author and comment, and the conversion time. Snapshots already normalise the times. A stand-in title is marked by type (`DefaultTitle`) where profile defaults are made, never recognised by its text; outside the `term-sheet` profile a title over 255 characters is shortened in the core properties only, with a warning, and is not a rejection (a term-sheet title or subtitle over 255 characters is rejected in both modes). An empty `version:` means no version.
+
+## Office letters
+
+- Office letters close before the explicitly named unique H1 in `letter.appendix_heading`; no implicit appendix inference or second assembler. Optional `appendix_label` requires that boundary. Preserve native attachment numbers.
+- Office-letter attachments: one is an unnumbered `붙임⇥item.  끝.` line; several are one native list whose first item carries `붙임⇥%1.` through a second list instance on the same abstract definition. `letter.table_end: partial` is the only way to get `이하 빈칸` (first cell of the first blank row after the last written row of the body's final table); never infer it from blank rows. Office-letter numbered lists use `1. 가. 1) 가) (1) (가) ①`; Word has no format for `㉮`, so level eight and deeper is a strict rejection and a 가 stand-in otherwise. Other profiles keep their numbering. Record: `docs/verification-office-letter-20261114.md`.
+
+## Footnotes
+
+- A footnote ID appears in at most one `w:footnoteReference`: Word does not open a document with two (2026-11-14). `FootnoteRenderer._link_repeated_references` runs once after every reference is native (explicit `[^n]` and IB legacy `^n^` alike) and keeps a note's first reference in document order inside a hidden `_Ref_fn_<shown number>` bookmark (IDs from the renderer's allocator); every later reference becomes `NOTEREF _Ref_fn_<n> \f \h`, as Word's own footnote cross-reference writes it, with the shown number cached (Word numbers notes by reference order) and the reference run's formatting on every field run. A note referenced once is untouched. `docx-audit` reports a NOTEREF without its bookmark as an issue and a stale number as a warning (default footnote numbering only). Record: `docs/verification-footnote-rereference-20261114.md`.
+
+## Page breaks and pagination
+
+- A page-break separator (`## ---`, or `---` with `layout: separator_mode: page-break`) followed by a paragraph leaves no paragraph of its own: `IBDocumentRenderer._move_separator_breaks` gives that paragraph `w:pageBreakBefore` and the separator's bookmark and removes the separator paragraph with an engine spacer (an empty paragraph with no runs) right before it; a paragraph that held only a page break left a blank page when it landed at the foot of a page. A separator followed by a table, another page break, a section break or the end keeps its break; cover, contents, disclaimer and section breaks are not touched. A table of at most `SHORT_TABLE_MAX_ROWS` (7) rows, header rows included, gets keep-with-next on every paragraph of every row but the last (`keep_short_table_together`, every profile), so Word moves it whole; longer tables are unchanged. That is the one place tables get keep-with-next beyond the term-sheet header row; do not raise the threshold or chain the last row without the Word page check, since a table moved whole leaves the foot of the page before it empty (the term-sheet sample's page 3). Figure captions are upright (Hangul has no italic face) and `참고`/`NOTE` callouts have no icon. Record: `docs/verification-pagination-20261210.md`.
+- Word's nonprinting pagination squares are not list bullets. Do not globally add or remove keep-lines/keep-next; retain necessary heading controls. Audit warnings and visual-review status are distinct from structural issues.
