@@ -17,7 +17,11 @@ __pycache__/
 .ruff_cache/
 
 # Local agent/tool state
-.claude/
+.claude/*
+!.claude/skills/
+.claude/skills/*
+# The development-only verify skill is shared.
+!.claude/skills/verify/
 .sisyphus/
 .omx/
 .omc/
