@@ -114,6 +114,8 @@ include = [
     "/md_parse_blocks.py",
     "/pyproject.toml", "/uv.lock",
     "/README.md", "/README.ko.md", "/CHANGELOG.md", "/AGENTS.md", "/LICENSE",
+    # Guides AGENTS.md points to.
+    "/docs/agents/**",
     "/samples/profiles/**", "/samples/qa/**", "/scripts/word_visual_qa.ps1", "/docs/implementation-plan-20260914.md",
     "/docs/verification-20260914.md",
     "/docs/improvement-plan-20260915.md", "/docs/verification-20260915.md",
